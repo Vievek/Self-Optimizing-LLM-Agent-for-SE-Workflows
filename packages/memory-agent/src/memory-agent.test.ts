@@ -95,7 +95,7 @@ describe('MemoryAgent', () => {
     const withTask = (task: string, relevance: number) =>
       makeNote({ note: { ...makeNote().note, task }, score: makeScore({ relevance }) });
 
-    it('drops stale notes, returns verified first, then unverifiable and not_applicable', async () => {
+    it('drops stale notes and ranks the rest by the new score total', async () => {
       const notes = [
         withTask('na', 0.9),
         withTask('stale', 0.8),
@@ -112,14 +112,45 @@ describe('MemoryAgent', () => {
       });
       for (const n of notes) await verifying.repository.save(n);
 
-      const result = await verifying.retrieve('q', 'django/django', 'c2');
+      // "high" only matches verified-high's task, so it gets the higher relevance.
+      const result = await verifying.retrieve('high', 'django/django', 'c2');
 
+      // The stored scores (0.9, 0.8, ...) are replaced: verified notes rank first now.
+      // unverifiable and not_applicable tie on total; the status order breaks the tie.
       expect(result.map((n) => n.note.task)).toEqual([
         'verified-high',
         'verified-low',
         'unverifiable',
       ]);
+      const totals = result.map((n) => n.score.total);
+      expect(totals).toEqual([...totals].sort((a, b) => b - a));
+      expect(result[0]!.score.relevance).toBeGreaterThan(0);
+      expect(result[1]!.score.relevance).toBe(0);
       expect(result.every((n) => n.use_count === 1)).toBe(true);
+    });
+
+    it('re-scores every candidate from the check and saves the scores, stale ones too', async () => {
+      const verified = withTask('verified', 0.1);
+      const stale = withTask('stale', 0.9);
+      const verifying = agentWithStatuses({ verified: 'verified', stale: 'stale' });
+      await verifying.repository.save(verified);
+      await verifying.repository.save(stale);
+
+      await verifying.retrieve('', 'django/django', 'c2');
+
+      const v = await verifying.repository.get(verified.memory_id);
+      const s = await verifying.repository.get(stale.memory_id);
+      // The mocked verifier runs no tests, so evidence is the "no test result" 0.3.
+      expect(v!.score).toMatchObject({
+        relevance: 0.5,
+        correctness: 1,
+        evidence: 0.3,
+        freshness: 1,
+        task_contribution: 0.5,
+      });
+      expect(v!.score.total).toBeCloseTo(0.125 + 0.3 + 0.045 + 0.15 + 0.075);
+      expect(s!.score).toMatchObject({ correctness: 0.1, freshness: 0 });
+      expect(s!.score.total).toBeLessThan(v!.score.total);
     });
 
     it('saves the new verification, moving verified_at_commit only for verified notes', async () => {
@@ -154,21 +185,29 @@ describe('MemoryAgent', () => {
 
       await verifying.retrieve('q', 'django/django', 'c2');
 
-      expect(await store.readJsonl(DECISION_LOG)).toEqual([
-        expect.objectContaining({
-          phase: 'retrieve',
-          memory_id: a.memory_id,
-          commit: 'c2',
-          status: 'verified',
-          durationMs: 3,
-        }),
-        expect.objectContaining({
-          phase: 'retrieve',
-          memory_id: b.memory_id,
-          commit: 'c2',
-          status: 'stale',
-        }),
-      ]);
+      // Candidates are checked in id order, and two ids made in the same millisecond can sort
+      // either way, so the order of the two lines is not fixed.
+      const log = await store.readJsonl(DECISION_LOG);
+      expect(log).toHaveLength(2);
+      expect(log).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            phase: 'retrieve',
+            memory_id: a.memory_id,
+            commit: 'c2',
+            status: 'verified',
+            durationMs: 3,
+            score: expect.objectContaining({ correctness: 1, freshness: 1 }),
+          }),
+          expect.objectContaining({
+            phase: 'retrieve',
+            memory_id: b.memory_id,
+            commit: 'c2',
+            status: 'stale',
+            score: expect.objectContaining({ correctness: 0.1, freshness: 0 }),
+          }),
+        ]),
+      );
     });
   });
 
@@ -243,7 +282,15 @@ describe('MemoryAgent', () => {
         lifecycle: 'active',
         use_count: 0,
       });
-      expect(memory!.score.total).toBeCloseTo(0.5);
+      // No verifier: unverifiable, no query, no test run and no outcome history.
+      expect(memory!.score).toMatchObject({
+        relevance: 0.5,
+        correctness: 0.5,
+        evidence: 0.3,
+        freshness: 0.5,
+        task_contribution: 0.5,
+      });
+      expect(memory!.score.total).toBeCloseTo(0.47);
       expect(memory!.note.files).toEqual(['django/contrib/auth/validators.py']);
       expect(memory!.note.evidence_tests).toEqual([
         'tests/auth_tests/test_validators.py::test_ascii',
@@ -297,8 +344,16 @@ describe('MemoryAgent', () => {
         source_task_id: 't1',
         verified_at_commit: 'memtest-v1',
         verification: { status: 'verified' },
+        score: {
+          relevance: 0.5,
+          correctness: 1,
+          evidence: 1,
+          freshness: 1,
+          task_contribution: 0.5,
+        },
         action: 'KEEP',
       });
+      expect(memory.score.total).toBeCloseTo(0.8);
       expect(await a.repository.get(memory.memory_id)).toEqual(memory);
       expect(await store.readJsonl(DECISION_LOG)).toMatchObject([
         {
@@ -327,10 +382,13 @@ describe('MemoryAgent', () => {
       });
       expect(stale!.memory.verification.status).toBe('stale');
       expect(stale!.memory.verified_at_commit).toBe('memtest-v1');
+      // The evidence test ran and failed: no passing evidence, no correctness, no freshness.
+      expect(stale!.memory.score).toMatchObject({ correctness: 0.1, evidence: 0, freshness: 0 });
       expect((await a.repository.get(memory.memory_id))!.verification.status).toBe('stale');
 
       const again = await a.reverify(memory.memory_id, 'memtest-v1');
       expect(again!.memory.verification.status).toBe('verified');
+      expect(again!.memory.score).toMatchObject({ correctness: 1, evidence: 1, freshness: 1 });
 
       const log = await store.readJsonl<{ phase: string; commit: string }>(DECISION_LOG);
       expect(log.map((d) => [d.phase, d.commit])).toEqual([
@@ -338,6 +396,30 @@ describe('MemoryAgent', () => {
         ['verify', 'memtest-v4'],
         ['verify', 'memtest-v1'],
       ]);
+    });
+
+    it('rescoreContribution folds ingested outcome evidence into the saved score', async () => {
+      const a = verifyingAgent();
+      const memory = await a.storeNote(note, {
+        repo: REPO,
+        commit: 'memtest-v1',
+        sourceTaskId: 't1',
+      });
+      await store.write(`memory/stats/${memory.memory_id}.json`, {
+        helped: 3,
+        blamed: 1,
+        uses: 4,
+        lastEvidenceId: 'ev_x',
+        evidenceIds: ['ev_x'],
+      });
+
+      const rescored = await a.rescoreContribution(memory.memory_id);
+
+      expect(rescored!.score.task_contribution).toBeCloseTo(4 / 6);
+      expect(rescored!.score.total).toBeCloseTo(memory.score.total + (4 / 6 - 0.5) * 0.15);
+      expect(rescored!.score.correctness).toBe(memory.score.correctness);
+      expect(await a.repository.get(memory.memory_id)).toEqual(rescored);
+      expect(await a.rescoreContribution('mem_nope')).toBeNull();
     });
 
     it('reverify returns null for an unknown id and throws without a verifier', async () => {

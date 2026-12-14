@@ -17,7 +17,37 @@ export {
   LIVE_MODEL_TIMEOUT_MS,
 } from './notes/live-model.js';
 export type { CardResult, CardWriter } from './notes/live-model.js';
-export { findLinks, MIN_LINK_SCORE, DEFAULT_MAX_LINKS } from './notes/linker.js';
+export { findLinks, jaccard, MIN_LINK_SCORE, DEFAULT_MAX_LINKS } from './notes/linker.js';
+export {
+  contentWords,
+  contributionFrom,
+  correctnessFrom,
+  evidenceFrom,
+  freshnessFrom,
+  relevanceFrom,
+  scoreMemory,
+  NEUTRAL,
+  NO_TEST_EVIDENCE,
+  NOT_APPLICABLE_CAP,
+  NOT_APPLICABLE_EVIDENCE,
+  STOP_WORDS,
+} from './score/scorer.js';
+export type { ContributionCounts, ScoreInputs } from './score/scorer.js';
+export {
+  ContributionStatsSchema,
+  DEFAULT_EVIDENCE_DIR,
+  STATS_DIR,
+  ingestEvidenceFolder,
+  ingestOutcomeEvidence,
+  readStats,
+} from './score/contribution.js';
+export type {
+  ContributionStats,
+  FolderIngestSummary,
+  IngestFolderOptions,
+  IngestResult,
+  SkippedRecord,
+} from './score/contribution.js';
 export type { MemoryAgentOptions } from './options.js';
 export { NoteRepository, NOTES_DIR } from './repository/note-repository.js';
 export type { NoteListFilter } from './repository/note-repository.js';
