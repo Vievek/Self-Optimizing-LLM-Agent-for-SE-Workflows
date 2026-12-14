@@ -11,12 +11,19 @@ import path from 'node:path';
 import {
   RefinedMemorySchema,
   type ConsolidatedTaskSummary,
+  type MemoryUseRecord,
   type MemoryVerificationStatus,
   type RefinedMemory,
 } from '@soa/contracts';
 import {
+  ContributionStatsSchema,
   DECISION_LOG,
   evaluateStaleSet,
+  FIXTURES_ROOT,
+  ingestOutcomeEvidence,
+  readStats,
+  STATS_DIR,
+  withMemoryId,
   loadStaleSet,
   NOTES_DIR,
   ScenarioSchema,
@@ -25,6 +32,7 @@ import {
   LIVE_COMMIT,
   resetPlayground,
   VALIDATORS_FILE,
+  type ContributionStats,
   type MemoryDecision,
   type StaleSetReport,
   type VerificationOutcome,
@@ -46,6 +54,23 @@ import {
 export const STALE_EVAL_CACHE = 'logs/memory-stale-eval.json';
 
 export type TestRunnerName = 'pytest' | 'fake';
+
+/** The OutcomeEvidence fixtures (success.json, blamed.json) the "g" and "b" keys ingest. */
+export const EVIDENCE_FIXTURES_DIR = path.join(FIXTURES_ROOT, 'evidence');
+
+/** A good outcome (success.json: resolved, memory used) or a blamed one (blamed.json). */
+export type FixtureOutcome = 'success' | 'blamed';
+
+let evidenceCounter = 0;
+
+/**
+ * A new evidence id for each simulated run: the fixture's id plus a timestamp and a counter,
+ * so repeated presses (also across sessions on the same store) are never deduplicated.
+ */
+function freshEvidenceId(fixtureId: string): string {
+  evidenceCounter++;
+  return `${fixtureId}_${Date.now().toString(36)}${evidenceCounter}`;
+}
 
 /** storeDir, runner and the live-model settings, as for `soa memory`. */
 export type MemoryDataOptions = MemoryCommandOptions;
@@ -74,6 +99,13 @@ export interface RetrieveResult {
   filtered: number;
   durationMs: number;
   runner: TestRunnerName;
+}
+
+export interface EvidenceIngestResult {
+  memory: RefinedMemory;
+  outcome: FixtureOutcome;
+  evidenceId: string;
+  stats: ContributionStats | null;
 }
 
 export interface StaleEvalResult {
@@ -202,6 +234,8 @@ export class MemoryData {
         returned: returnedIds.has(old.memory_id),
       });
     }
+    // Score order, as retrieve() ranks them; stale notes sink to the bottom on their own.
+    candidates.sort((a, b) => b.memory.score.total - a.memory.score.total);
     return {
       query,
       repo,
@@ -212,6 +246,28 @@ export class MemoryData {
       durationMs,
       runner: this.runner(),
     };
+  }
+
+  /**
+   * Ingests one evidence fixture as the outcome of a new run that used `memoryId`, under a new
+   * evidence id, then re-scores the memory's task contribution.
+   */
+  async ingestFixtureEvidence(
+    memoryId: string,
+    outcome: FixtureOutcome,
+  ): Promise<EvidenceIngestResult> {
+    const raw = JSON.parse(
+      await fs.promises.readFile(path.join(EVIDENCE_FIXTURES_DIR, `${outcome}.json`), 'utf8'),
+    ) as { evidence_id: string; memory_uses?: MemoryUseRecord[] };
+    const evidenceId = freshEvidenceId(raw.evidence_id);
+    // ingestOutcomeEvidence validates the record.
+    await ingestOutcomeEvidence(this.ctx.store, {
+      ...withMemoryId(raw, memoryId),
+      evidence_id: evidenceId,
+    });
+    const memory = await this.ctx.scoringAgent().rescoreContribution(memoryId);
+    if (!memory) throw new Error(`No memory with id "${memoryId}"`);
+    return { memory, outcome, evidenceId, stats: await readStats(this.ctx.store, memoryId) };
   }
 
   /** The last `limit` decision-log lines, newest first. */
@@ -298,6 +354,22 @@ export class MemoryData {
         out.push(JSON.parse(line) as MemoryDecision);
       } catch {
         // Skip a half-written line.
+      }
+    }
+    return out;
+  }
+
+  /** Outcome counts per memory from memory/stats/, for the cards. Unreadable files are skipped. */
+  readStatsSync(): Record<string, ContributionStats> {
+    const dir = path.join(this.storeDir, STATS_DIR);
+    if (!fs.existsSync(dir)) return {};
+    const out: Record<string, ContributionStats> = {};
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+      try {
+        const json: unknown = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+        out[file.replace(/\.json$/, '')] = ContributionStatsSchema.parse(json);
+      } catch {
+        // Skip a half-written file.
       }
     }
     return out;

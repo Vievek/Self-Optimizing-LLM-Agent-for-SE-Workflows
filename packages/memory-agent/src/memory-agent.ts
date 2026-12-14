@@ -4,6 +4,7 @@ import {
   REFINED_MEMORY_SCHEMA_VERSION,
   type ConsolidatedTaskSummary,
   type MemoryNote,
+  type MemoryScore,
   type MemoryService,
   type MemoryVerificationStatus,
   type RefinedMemory,
@@ -15,6 +16,8 @@ import { findLinks } from './notes/linker.js';
 import { buildNote } from './notes/note-builder.js';
 import { DEFAULT_RETRIEVE_LIMIT, type MemoryAgentOptions } from './options.js';
 import { NoteRepository } from './repository/note-repository.js';
+import { readStats } from './score/contribution.js';
+import { contributionFrom, NOT_APPLICABLE_CAP, scoreMemory } from './score/scorer.js';
 import type { CodeVerifier, VerificationOutcome } from './verify/verifier.js';
 
 export const SUMMARIES_DIR = 'memory/summaries';
@@ -37,9 +40,17 @@ export interface MemoryDecision {
   status: MemoryVerificationStatus;
   details: string;
   durationMs: number;
+  /** The score saved after this check (total plus the five dimensions). */
+  score: MemoryScore;
 }
 
 type Verification = RefinedMemory['verification'];
+
+/** What one check produces: the fields to save on the note, and the verifier's outcome. */
+interface CheckResult {
+  patch: { verification: Verification; verified_at_commit: string; score: MemoryScore };
+  outcome: VerificationOutcome;
+}
 
 /** Where a note handed to storeNote() comes from. */
 export interface NoteSource {
@@ -54,9 +65,7 @@ export interface ReverifyResult {
   outcome: VerificationOutcome;
 }
 
-const PLACEHOLDER_DIMENSION = 0.5;
-
-// Order of the notes retrieve() returns; stale notes are never returned.
+// Tie-break for equal score totals in retrieve(); stale notes are never returned.
 const STATUS_RANK: Record<MemoryVerificationStatus, number> = {
   verified: 0,
   unverifiable: 1,
@@ -85,36 +94,32 @@ export class MemoryAgent implements MemoryService {
     this.repository = new NoteRepository(options.store);
   }
 
-  async retrieve(_query: string, repo: string, commit: string): Promise<RefinedMemory[]> {
-    // TODO: rank by relevance to `query`.
+  /**
+   * Re-verifies and re-scores every candidate at `commit` against `query`, drops stale notes
+   * and returns the best totals first. Without a verifier there is no new evidence, so the
+   * stored scores are ranked as they are.
+   */
+  async retrieve(query: string, repo: string, commit: string): Promise<RefinedMemory[]> {
     const candidates = await this.repository.list({ repo });
-    candidates.sort((a, b) => b.score.total - a.score.total);
 
     let usable = candidates;
     if (this.verifier) {
       usable = [];
       for (const memory of candidates) {
-        const { verification } = await this.check(
-          'retrieve',
-          memory.memory_id,
-          memory.note,
-          repo,
-          commit,
-        );
-        const updated = await this.repository.update(memory.memory_id, {
-          verification,
-          ...(verification.status === 'verified' ? { verified_at_commit: commit } : {}),
-        });
-        if (verification.status !== 'stale') {
+        const checked = await this.check('retrieve', memory.memory_id, memory, repo, commit, query);
+        const updated = await this.repository.update(memory.memory_id, checked.patch);
+        if (checked.patch.verification.status !== 'stale') {
           usable.push(updated);
         }
       }
-      // Array.prototype.sort is stable, so score order holds within a status.
-      usable.sort(
-        (a, b) => STATUS_RANK[a.verification.status] - STATUS_RANK[b.verification.status],
-      );
     }
+    usable.sort(
+      (a, b) =>
+        b.score.total - a.score.total ||
+        STATUS_RANK[a.verification.status] - STATUS_RANK[b.verification.status],
+    );
 
+    // TODO(FR7): retention decides action and lifecycle from these scores (next PR).
     const returned: RefinedMemory[] = [];
     for (const memory of usable.slice(0, this.retrieveLimit)) {
       returned.push(
@@ -154,33 +159,40 @@ export class MemoryAgent implements MemoryService {
     const links = findLinks(note, source.repo, existing);
 
     const memoryId = generateMemoryId();
-    const verification: Verification = this.verifier
-      ? (await this.check('consolidate', memoryId, note, source.repo, source.commit)).verification
-      : {
-          status: 'unverifiable',
+    let checked: CheckResult['patch'];
+    if (this.verifier) {
+      // No query at consolidate time, so relevance is neutral (0.5).
+      const prior = { note, verified_at_commit: source.commit };
+      checked = (await this.check('consolidate', memoryId, prior, source.repo, source.commit, ''))
+        .patch;
+    } else {
+      const status = 'unverifiable';
+      checked = {
+        verification: {
+          status,
           checked_at: new Date().toISOString(),
           details: 'Not verified: no code verifier configured.',
-        };
+        },
+        verified_at_commit: source.commit,
+        score: scoreMemory({
+          query: '',
+          note,
+          status,
+          verifiedAtCommit: source.commit,
+          currentCommit: source.commit,
+        }),
+      };
+    }
 
-    // TODO: real scoring and retention decisions replace the placeholder scores, action and
-    // lifecycle below (next PR).
-    const dims = {
-      relevance: PLACEHOLDER_DIMENSION,
-      correctness: PLACEHOLDER_DIMENSION,
-      evidence: PLACEHOLDER_DIMENSION,
-      freshness: PLACEHOLDER_DIMENSION,
-      task_contribution: PLACEHOLDER_DIMENSION,
-    };
+    // TODO(FR7): adaptive retention decides action and lifecycle from the score (next PR).
     const memory: RefinedMemory = {
       schema_version: REFINED_MEMORY_SCHEMA_VERSION,
       memory_id: memoryId,
       repo: source.repo,
       source_task_id: source.sourceTaskId,
-      verified_at_commit: source.commit,
       note,
       links,
-      verification,
-      score: { ...dims, total: computeTotalScore(dims) },
+      ...checked,
       action: 'KEEP',
       lifecycle: 'active',
       use_count: 0,
@@ -191,8 +203,8 @@ export class MemoryAgent implements MemoryService {
   }
 
   /**
-   * Re-checks a stored note at `commit`, saves the new verification and logs the decision.
-   * Returns null when the note does not exist. Throws if no verifier is configured.
+   * Re-checks a stored note at `commit`, saves the new verification and score, and logs the
+   * decision. Returns null when the note does not exist. Throws if no verifier is configured.
    */
   async reverify(memoryId: string, commit: string): Promise<ReverifyResult | null> {
     if (!this.verifier) {
@@ -202,30 +214,66 @@ export class MemoryAgent implements MemoryService {
     if (!memory) {
       return null;
     }
-    const { verification, outcome } = await this.check(
+    // A manual check has no query, so relevance is neutral (0.5).
+    const { patch, outcome } = await this.check(
       'verify',
       memoryId,
-      memory.note,
+      memory,
       memory.repo,
       commit,
+      '',
     );
-    const updated = await this.repository.update(memoryId, {
-      verification,
-      ...(verification.status === 'verified' ? { verified_at_commit: commit } : {}),
-    });
+    const updated = await this.repository.update(memoryId, patch);
     return { memory: updated, outcome };
   }
 
-  /** Verifies a note at `commit` and appends the decision to the log. */
+  /**
+   * Recomputes task_contribution (and the total) from the outcome stats, e.g. after new
+   * outcome evidence was ingested. The other dimensions keep their values from the last check.
+   * Returns null when the note does not exist.
+   */
+  async rescoreContribution(memoryId: string): Promise<RefinedMemory | null> {
+    const memory = await this.repository.get(memoryId);
+    if (!memory) {
+      return null;
+    }
+    const dims = {
+      ...memory.score,
+      task_contribution: contributionFrom(await readStats(this.store, memoryId)),
+    };
+    let total = Math.min(1, computeTotalScore(dims));
+    if (memory.verification.status === 'not_applicable') {
+      // Same cap as scoreMemory(): unconfirmable notes never outrank verified ones.
+      total = Math.min(total, NOT_APPLICABLE_CAP);
+    }
+    return this.repository.update(memoryId, { score: { ...dims, total } });
+  }
+
+  /**
+   * Verifies a note at `commit`, scores it from the result and the stored outcome stats, and
+   * appends the decision (with the score) to the log. Returns the fields to save.
+   */
   private async check(
     phase: MemoryDecision['phase'],
     memoryId: string,
-    note: MemoryNote,
+    prior: Pick<RefinedMemory, 'note' | 'verified_at_commit'>,
     repo: string,
     commit: string,
-  ): Promise<{ verification: Verification; outcome: VerificationOutcome }> {
-    const outcome = await this.verifier!.verify(note, repo, commit);
+    query: string,
+  ): Promise<CheckResult> {
+    const outcome = await this.verifier!.verify(prior.note, repo, commit);
     const ts = new Date().toISOString();
+    // Only a verified check moves the commit; a stale note keeps the last commit it held at.
+    const verifiedAtCommit = outcome.status === 'verified' ? commit : prior.verified_at_commit;
+    const score = scoreMemory({
+      query,
+      note: prior.note,
+      status: outcome.status,
+      verifiedAtCommit,
+      currentCommit: commit,
+      testResult: outcome.testResult,
+      stats: await readStats(this.store, memoryId),
+    });
     const decision: MemoryDecision = {
       ts,
       phase,
@@ -235,10 +283,15 @@ export class MemoryAgent implements MemoryService {
       status: outcome.status,
       details: outcome.details,
       durationMs: outcome.durationMs,
+      score,
     };
     await this.store.append(DECISION_LOG, decision);
     return {
-      verification: { status: outcome.status, checked_at: ts, details: outcome.details },
+      patch: {
+        verification: { status: outcome.status, checked_at: ts, details: outcome.details },
+        verified_at_commit: verifiedAtCommit,
+        score,
+      },
       outcome,
     };
   }

@@ -1,5 +1,5 @@
-import type { MemoryVerificationStatus, RefinedMemory } from '@soa/contracts';
-import { DECISION_LOG, type MemoryDecision } from '@soa/memory-agent';
+import type { MemoryScore, MemoryVerificationStatus, RefinedMemory } from '@soa/contracts';
+import { DECISION_LOG, type ContributionStats, type MemoryDecision } from '@soa/memory-agent';
 import { renderRecordTable } from '../../components/record-table.js';
 import { colorStatus, dim } from './colors.js';
 import type { MemoryContext } from './context.js';
@@ -89,4 +89,39 @@ export function statusSummary(memories: RefinedMemory[]): string {
   const parts = STATUSES.map((s) => colorStatus(s, `${count(s)} ${s.replace('_', ' ')}`));
   const noun = memories.length === 1 ? 'memory' : 'memories';
   return [`${memories.length} ${noun}`, ...parts].join(dim(' · '));
+}
+
+/** The five score dimensions in display order, with their labels. */
+export const SCORE_DIMENSIONS: [Exclude<keyof MemoryScore, 'total'>, string][] = [
+  ['relevance', 'relevance'],
+  ['correctness', 'correctness'],
+  ['evidence', 'evidence'],
+  ['freshness', 'freshness'],
+  ['task_contribution', 'contribution'],
+];
+
+export const SCORE_LABEL_WIDTH = 13;
+export const SCORE_BAR_CELLS = 10;
+
+/** "▰▰▰▱▱▱▱▱▱▱" for a value in 0..1. */
+export function scoreBar(value: number, cells = SCORE_BAR_CELLS): string {
+  const filled = Math.max(0, Math.min(cells, Math.round(value * cells)));
+  return '▰'.repeat(filled) + '▱'.repeat(cells - filled);
+}
+
+/** "0.80 total", then one "relevance    ▰▰▰▰▰▱▱▱▱▱ 0.50" line per dimension. */
+export function scoreLines(score: MemoryScore): string[] {
+  return [
+    `${score.total.toFixed(2)} total`,
+    ...SCORE_DIMENSIONS.map(
+      ([key, label]) =>
+        `${label.padEnd(SCORE_LABEL_WIDTH)}${scoreBar(score[key])} ${score[key].toFixed(2)}`,
+    ),
+  ];
+}
+
+/** "helped 1 · blamed 0 · uses 1", or null when no outcome evidence mentions the memory. */
+export function outcomeText(stats: ContributionStats | null): string | null {
+  if (!stats) return null;
+  return `helped ${stats.helped} · blamed ${stats.blamed} · uses ${stats.uses}`;
 }

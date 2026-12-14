@@ -1,5 +1,5 @@
-import type { MemoryVerificationStatus, RefinedMemory } from '@soa/contracts';
-import type { MemoryDecision } from '@soa/memory-agent';
+import type { MemoryScore, MemoryVerificationStatus, RefinedMemory } from '@soa/contracts';
+import type { ContributionStats, MemoryDecision } from '@soa/memory-agent';
 import type { KeyHint } from '../../components/app-bars.js';
 import type { DashboardView, TuiState, ViewContext } from '../types.js';
 import {
@@ -7,6 +7,7 @@ import {
   getTheme,
   highlightRow,
   renderBadge,
+  renderMeter,
   renderPanels,
   renderPill,
   renderTopHeader,
@@ -25,6 +26,12 @@ import {
   renderStageCard,
 } from '../../components/index.js';
 import { renderChecklist } from '../../commands/memory/verify.js';
+import {
+  outcomeText,
+  SCORE_BAR_CELLS,
+  SCORE_DIMENSIONS,
+  SCORE_LABEL_WIDTH,
+} from '../../commands/memory/shared.js';
 import { testsLabel } from '../../commands/memory/context.js';
 import { OFFLINE_TOAST } from '../../commands/memory/seed.js';
 import {
@@ -105,11 +112,12 @@ const STAGES: Stage[] = [
     tab: TAB.verify,
   },
   {
-    done: false,
+    done: true,
     name: 'Reflection scoring',
-    badgeText: 'NEXT PHASE',
-    badgeVariant: 'phase',
-    desc: 'Correctness and freshness from verification, plus relevance, evidence and task contribution.',
+    badgeText: 'BUILT',
+    badgeVariant: 'built',
+    desc: 'From evidence, not the model: verification -> correctness, freshness; tests -> evidence; query -> relevance; outcomes -> contribution.',
+    tab: TAB.memories,
   },
   {
     done: false,
@@ -200,6 +208,7 @@ export class MemoryDashboardView implements DashboardView {
   private notes: RefinedMemory[] = [];
   private decisions: MemoryDecision[] = [];
   private writtenBy: Record<string, string> = {};
+  private stats: Record<string, ContributionStats> = {};
   private staleEval?: StaleEvalResult;
   private replay?: ScenarioReplay;
   private replayPos = 0;
@@ -230,6 +239,7 @@ export class MemoryDashboardView implements DashboardView {
     this.decisions = this.data.readDecisionLogSync(Number.POSITIVE_INFINITY);
     this.staleEval = this.data.readStaleEvalSync() ?? this.staleEval;
     this.writtenBy = this.data.readWrittenBySync();
+    this.stats = this.data.readStatsSync();
     this.snapshotLoaded = true;
   }
 
@@ -341,6 +351,21 @@ export class MemoryDashboardView implements DashboardView {
       }
       case TAB.memories:
       case TAB.log:
+        if ((key === 'g' || key === 'b') && tab === TAB.memories) {
+          const note = this.selectedNote(state);
+          if (!note) return true;
+          const outcome = key === 'g' ? 'success' : 'blamed';
+          void ctx.runTask('Reading outcome evidence', async () => {
+            const { memory } = await this.data.ingestFixtureEvidence(note.memory_id, outcome);
+            this.refresh();
+            return (
+              `${outcome === 'success' ? 'helped' : 'blamed'} +1 · ` +
+              `contribution ${memory.score.task_contribution.toFixed(2)} · ` +
+              `total ${memory.score.total.toFixed(2)}`
+            );
+          });
+          return true;
+        }
         if (key === 'r') {
           this.refresh();
           ctx.redraw();
@@ -424,7 +449,12 @@ export class MemoryDashboardView implements DashboardView {
       case TAB.pipeline:
         return [h('↑↓', 'stage', 3), h('↵', 'open'), h('r', 're-run eval')];
       case TAB.memories:
-        return [h('↑↓', 'note'), h('r', 'reload', 3)];
+        return [
+          h('↑↓', 'note'),
+          h('g', 'good outcome'),
+          h('b', 'blamed outcome'),
+          h('r', 'reload', 3),
+        ];
       case TAB.verify:
         return [h('↑↓', 'note'), h('←→', 'commit'), h('↵', 'verify'), h('p', 'reset playground')];
       case TAB.focus:
@@ -578,7 +608,7 @@ export class MemoryDashboardView implements DashboardView {
         '',
         `  ${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✓ ${ANSI.reset} ${theme.fg}${RETRIEVE_REPO}${ANSI.reset} ${theme.fgMuted}· fixture repo${ANSI.reset}`,
         `  ${theme.fgMuted}  commits ${commits[0] ?? '?'} … ${commits.at(-1) ?? '?'} (${commits.length})${ANSI.reset}`,
-        `  ${theme.fgDim} - scoring, retention · next phase${ANSI.reset}`,
+        `  ${theme.fgDim} - retention · next phase${ANSI.reset}`,
       );
       return lines;
     };
@@ -670,10 +700,23 @@ export class MemoryDashboardView implements DashboardView {
       ...field('Checked at', `${this.checkedAt(m)} (${m.verification.checked_at.slice(0, 19)})`),
       ...field('Verified commit', m.verified_at_commit),
       '',
-      ...field('Score', '— next phase', theme.fgDim),
-      ...field('Action', '— next phase', theme.fgDim),
+      ...this.scoreRows(m.score, theme, labelWidth),
+      ...field('Outcomes', outcomeText(this.stats[m.memory_id] ?? null) ?? ''),
+      ...field('Action', '— next phase (retention)', theme.fgDim),
       ...field('Lifecycle', m.lifecycle),
       ...field('Use count', String(m.use_count)),
+    ];
+  }
+
+  /** "Score  0.80 total", then one labelled ▰▱ bar per dimension, indented by `indent`. */
+  private scoreRows(score: MemoryScore, theme: ThemeColors, indent: number): string[] {
+    return [
+      ` ${theme.fgMuted}${'Score'.padEnd(indent)}${ANSI.reset} ${theme.accent}${ANSI.bold}${score.total.toFixed(2)}${ANSI.reset} ${theme.fgMuted}total${ANSI.reset}`,
+      ...SCORE_DIMENSIONS.map(
+        ([key, label]) =>
+          ` ${' '.repeat(indent)} ${theme.fgMuted}${label.padEnd(SCORE_LABEL_WIDTH)}${ANSI.reset}` +
+          `${renderMeter(score[key], SCORE_BAR_CELLS, theme)} ${theme.fg}${score[key].toFixed(2)}${ANSI.reset}`,
+      ),
     ];
   }
 
@@ -749,9 +792,10 @@ export class MemoryDashboardView implements DashboardView {
             ` ${theme.fgMuted}${i === 0 ? 'Details  ' : '         '}${ANSI.reset}${theme.fg}${l}${ANSI.reset}`,
         ),
         ` ${theme.fgMuted}Time     ${ANSI.reset}${theme.fg}${o.durationMs} ms · ${r.tokens} model tokens${ANSI.reset}`,
+        ...this.scoreRows(r.memory.score, theme, 8),
         ` ${theme.fg}${ANSI.bold}${testsLabel(r.runner)}${ANSI.reset}`,
         '',
-        ` ${theme.fgDim}Saved to the store and logged to logs/memory-decisions.jsonl.${ANSI.reset}`,
+        ` ${theme.fgDim}Saved the status and score, logged to logs/memory-decisions.jsonl.${ANSI.reset}`,
       ];
     };
 
@@ -867,7 +911,7 @@ export class MemoryDashboardView implements DashboardView {
       ];
       if (!r) {
         lines.push(
-          ` ${theme.fgMuted}Press${ANSI.reset} ${theme.accent}↵${ANSI.reset} ${theme.fgMuted}to retrieve as a new task at ${commit}: every candidate is re-checked first.${ANSI.reset}`,
+          ` ${theme.fgMuted}Press${ANSI.reset} ${theme.accent}↵${ANSI.reset} ${theme.fgMuted}to retrieve as a new task at ${commit}: every candidate is re-checked and re-scored first.${ANSI.reset}`,
         );
         return lines;
       }
@@ -878,8 +922,9 @@ export class MemoryDashboardView implements DashboardView {
           : s === 'stale'
             ? `${theme.danger}${ANSI.bold}✖ filtered (stale)${ANSI.reset}`
             : `${theme.fgDim}· not returned (limit)${ANSI.reset}`;
+        const total = `${theme.accent}${ANSI.bold}${c.memory.score.total.toFixed(2)}${ANSI.reset}`;
         lines.push(
-          ` ${theme.fg}${c.memory.memory_id}${ANSI.reset}  ${statusBadge(s, theme, true)} ${verdict}  ${theme.fgDim}${c.memory.note.task}${ANSI.reset}`,
+          ` ${theme.fg}${c.memory.memory_id}${ANSI.reset}  ${statusBadge(s, theme, true)} ${total}  ${verdict}  ${theme.fgDim}${c.memory.note.task}${ANSI.reset}`,
         );
       }
       lines.push(
@@ -909,8 +954,8 @@ export class MemoryDashboardView implements DashboardView {
         sectionLabel('How retrieve works', theme),
         '',
         `  ${theme.fgMuted}1. list notes for the repo${ANSI.reset}`,
-        `  ${theme.fgMuted}2. re-verify each at the new commit${ANSI.reset}`,
-        `  ${theme.fgMuted}3. drop stale notes, rank the rest${ANSI.reset}`,
+        `  ${theme.fgMuted}2. re-verify and re-score each at the new commit${ANSI.reset}`,
+        `  ${theme.fgMuted}3. drop stale notes, rank by score total${ANSI.reset}`,
         `  ${theme.fgMuted}4. return the top 5 (retrieve limit)${ANSI.reset}`,
       );
       return lines;
@@ -963,6 +1008,8 @@ export class MemoryDashboardView implements DashboardView {
         row('commit', selected.commit),
         ` ${theme.fgMuted}${'status'.padEnd(10)}${ANSI.reset}${statusBadge(selected.status, theme)}`,
         row('duration', `${selected.durationMs} ms`),
+        // Lines written before scoring existed have no score.
+        row('score', selected.score ? `${selected.score.total.toFixed(2)} total` : '—'),
         '',
         ...wrap(selected.details, innerWidth - 2).map((l) => ` ${theme.fg}${l}${ANSI.reset}`),
       );

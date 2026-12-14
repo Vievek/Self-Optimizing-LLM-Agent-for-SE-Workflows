@@ -81,7 +81,11 @@ describe('memory dashboard tabs (live data)', () => {
     const out = frame(makeApp().app);
     expect(out).toContain('Focus working memory');
     expect(out).toContain('Code-grounded verification');
-    expect(out).toContain('NEXT PHASE');
+    expect(out).toContain('Reflection scoring');
+    // Only adaptive retention is still to come.
+    expect(out.match(/NEXT PHASE/g)).toHaveLength(1);
+    expect(out).toContain(' - retention · next phase');
+    expect(out).not.toContain('scoring, retention');
     expect(out).toMatch(/VERIFIED +▰▱▱▱▱▱ 1/);
     expect(out).toMatch(/STALE +▰▰▰▱▱▱ 3/);
     expect(out).toMatch(/memories +6/);
@@ -112,12 +116,54 @@ describe('memory dashboard tabs (live data)', () => {
     expect(out).toContain('Reject usernames with a trailing newline');
     expect(out).toContain("regex = r'^[\\w.@+-]+\\Z'");
     expect(out).toMatch(/Checked at +memtest-v1/);
-    expect(out).toMatch(/Score +— next phase/);
-    expect(out).toMatch(/Action +— next phase/);
+    expect(out).toMatch(/Score +0\.80 total/);
+    expect(out).toMatch(/relevance +▰▰▰▰▰▱▱▱▱▱ 0\.50/);
+    expect(out).toMatch(/correctness +▰▰▰▰▰▰▰▰▰▰ 1\.00/);
+    expect(out).toMatch(/evidence +▰▰▰▰▰▰▰▰▰▰ 1\.00/);
+    expect(out).toMatch(/freshness +▰▰▰▰▰▰▰▰▰▰ 1\.00/);
+    expect(out).toMatch(/contribution +▰▰▰▰▰▱▱▱▱▱ 0\.50/);
+    expect(out).toMatch(/Action +— next phase \(retention\)/);
 
     app.handleInput({ name: 'down' });
     out = frame(app);
     expect(out).toContain(`${noteIds()[1]}   STALE`);
+  });
+
+  it('Memories: g and b add a good or blamed outcome, each a new run', async () => {
+    const { app } = makeApp(160, 60);
+    goToTab(app, 1);
+    // A stale-set note, so the scenario note's scores stay as the Verify test expects.
+    app.handleInput({ name: 'down' });
+    const id = noteIds()[1]!;
+    expect(frame(app)).toMatch(/Outcomes +\(none\)/);
+
+    const press = async (key: string) => {
+      app.handleInput(key);
+      expect(app.isBusy()).toBe(true);
+      expect(frame(app)).toContain('Reading outcome evidence');
+      await settle(app);
+      return app.getToast();
+    };
+    // Laplace smoothing: (helped + 1) / (helped + blamed + 2).
+    expect(await press('g')).toMatch(
+      /^\[ ✔ DONE \] helped \+1 · contribution 0\.67 · total \d\.\d\d$/,
+    );
+    expect(await press('g')).toMatch(/helped \+1 · contribution 0\.75 · /);
+    expect(await press('g')).toMatch(/helped \+1 · contribution 0\.80 · /);
+    expect(await press('b')).toMatch(
+      /^\[ ✔ DONE \] blamed \+1 · contribution 0\.67 · total \d\.\d\d$/,
+    );
+    expect(frame(app)).toMatch(/Outcomes +helped 3 · blamed 1 · uses 4/);
+    expect(frame(app)).toMatch(/contribution +▰▰▰▰▰▰▰▱▱▱ 0\.67/);
+
+    const stats = JSON.parse(
+      fs.readFileSync(path.join(storeDir, `memory/stats/${id}.json`), 'utf8'),
+    );
+    expect(stats).toMatchObject({ helped: 3, blamed: 1, uses: 4 });
+    // Four distinct, valid evidence ids, none of them the fixture's own.
+    expect(new Set(stats.evidenceIds).size).toBe(4);
+    for (const ev of stats.evidenceIds) expect(ev).toMatch(/^ev_01JAMEMTEST\w+_\w+$/);
+    expect(stats.evidenceIds).not.toContain('ev_01JAMEMTEST0000000000SUCC');
   });
 
   it('Verify: memtest-v1 gives VERIFIED, memtest-v2 gives STALE', async () => {
@@ -135,6 +181,8 @@ describe('memory dashboard tabs (live data)', () => {
     expect(out).toMatch(/\d+ ms · 0 model tokens/);
     expect(out).toContain('simulated (pytest not installed)');
     expect(app.getToast()).toBe(`[ ✔ DONE ] ${scenarioId} at memtest-v1: VERIFIED`);
+    expect(out).toMatch(/Score +0\.80 total/);
+    expect(out).toMatch(/correctness +▰▰▰▰▰▰▰▰▰▰ 1\.00/);
 
     app.handleInput({ name: 'right' }); // memtest-v2
     expect(app.getState().activeTab).toBe(2);
@@ -145,6 +193,13 @@ describe('memory dashboard tabs (live data)', () => {
     expect(out).toContain('✖ Fix line found');
     expect(out).toMatch(/Status +STALE/);
     expect(out).toContain('Fix no longer present in auth/validators.py.');
+    expect(out).toMatch(/Score +0\.28 total/);
+    expect(out).toMatch(/correctness +▰▱▱▱▱▱▱▱▱▱ 0\.10/);
+    expect(out).toMatch(/freshness +▱▱▱▱▱▱▱▱▱▱ 0\.00/);
+
+    // The verdict with its score still fills a small terminal exactly.
+    app.setSize(80, 24);
+    for (const line of frame(app).split('\n')) expect([...line].length).toBe(80);
 
     const log = fs.readFileSync(path.join(storeDir, 'logs/memory-decisions.jsonl'), 'utf8');
     expect(JSON.parse(log.trim().split('\n').at(-1)!)).toMatchObject({
@@ -152,6 +207,7 @@ describe('memory dashboard tabs (live data)', () => {
       memory_id: scenarioId,
       commit: 'memtest-v2',
       status: 'stale',
+      score: { correctness: 0.1, freshness: 0 },
     });
   });
 
@@ -186,6 +242,12 @@ describe('memory dashboard tabs (live data)', () => {
     const row = out.split('\n').find((l) => l.includes(scenarioId))!;
     expect(row).toContain('STALE');
     expect(row).toContain('✖ filtered (stale)');
+    // Every row shows its total, highest first.
+    const rows = out.split('\n').filter((l) => / mem_\w+ +[A-Z ]+ +\d\.\d\d /.test(l));
+    expect(rows).toHaveLength(6);
+    const totals = rows.map((l) => Number(l.match(/ (\d\.\d\d) /)![1]));
+    expect(totals).toEqual([...totals].sort((a, b) => b - a));
+    expect(out).toContain('rank by score total');
     expect(out).toMatch(/6 candidates · \d returned · \d filtered \(stale\)/);
     expect(app.getToast()).toMatch(
       /^\[ ✔ DONE \] Retrieve at memtest-v2: \d returned, \d filtered$/,
@@ -207,6 +269,8 @@ describe('memory dashboard tabs (live data)', () => {
     const { app } = makeApp(160, 40);
     const status = () => frame(app).split('\n').at(-1)!;
     expect(status()).toContain('re-run eval');
+    goToTab(app, 1);
+    expect(status()).toMatch(/g +good outcome .*b +blamed outcome/);
     goToTab(app, 2);
     expect(status()).toMatch(/↑↓ +note .*←→ +commit .*↵ +verify/);
     goToTab(app, 3);

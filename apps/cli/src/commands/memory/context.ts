@@ -110,6 +110,11 @@ export class MemoryContext {
     return new MemoryAgent({ store: this.store, llm, model: CLI_MODEL, verifier: this.verifier() });
   }
 
+  /** An agent without a code verifier, for re-scoring only: no sandbox is created. */
+  scoringAgent(): MemoryAgent {
+    return new MemoryAgent({ store: this.store, llm: new MockLlmProvider(), model: CLI_MODEL });
+  }
+
   /** Which test runner the verifier uses; undefined until verifier() is first called. */
   testRunner(): 'pytest' | 'fake' | undefined {
     if (!this.fixture) return undefined;

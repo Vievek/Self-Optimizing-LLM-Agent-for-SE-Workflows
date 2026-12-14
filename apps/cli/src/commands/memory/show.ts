@@ -1,6 +1,7 @@
+import { readStats } from '@soa/memory-agent';
 import { bold, colorStatus, dim } from './colors.js';
 import type { MemoryContext } from './context.js';
-import { checkedAt, findMemory, lastCheckedCommits } from './shared.js';
+import { checkedAt, findMemory, lastCheckedCommits, outcomeText, scoreLines } from './shared.js';
 
 const LABEL_WIDTH = 18;
 
@@ -23,6 +24,7 @@ export async function showCommand(ctx: MemoryContext, args: string[]): Promise<s
   const m = found.memory;
   const n = m.note;
   const commits = await lastCheckedCommits(ctx);
+  const outcomes = outcomeText(await readStats(ctx.store, m.memory_id));
   const text = (s: string) => (s.trim() === '' ? [] : s.split(/\r?\n/));
 
   return [
@@ -48,8 +50,9 @@ export async function showCommand(ctx: MemoryContext, args: string[]): Promise<s
     field('Checked at', `${checkedAt(m, commits)} ${dim(`(${m.verification.checked_at})`)}`),
     field('Verified commit', m.verified_at_commit),
     '',
-    field('Score', dim('— next phase')),
-    field('Action', dim('— next phase')),
+    ...block('Score', scoreLines(m.score)),
+    field('Outcomes', outcomes ?? dim('(no outcome evidence yet)')),
+    field('Action', dim('— next phase (retention)')),
     field('Lifecycle', m.lifecycle),
     field('Use count', String(m.use_count)),
   ].join('\n');
