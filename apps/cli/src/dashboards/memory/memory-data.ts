@@ -22,23 +22,33 @@ import {
   ScenarioSchema,
   STALE_SET_FILE,
   WorkingMemory,
+  LIVE_COMMIT,
+  resetPlayground,
+  VALIDATORS_FILE,
   type MemoryDecision,
   type StaleSetReport,
   type VerificationOutcome,
 } from '@soa/memory-agent';
-import { knownCommits, MemoryContext, type RunnerChoice } from '../../commands/memory/context.js';
-import { SCENARIO_FILE, seedMemories } from '../../commands/memory/seed.js';
+import {
+  knownCommits,
+  MemoryContext,
+  testsLabel,
+  type MemoryCommandOptions,
+} from '../../commands/memory/context.js';
+import {
+  SCENARIO_FILE,
+  seedMemories,
+  WRITTEN_BY_FILE,
+  type SeedResult,
+} from '../../commands/memory/seed.js';
 
 /** Where the last stale-set evaluation is cached (inside the store, next to the decision log). */
 export const STALE_EVAL_CACHE = 'logs/memory-stale-eval.json';
 
 export type TestRunnerName = 'pytest' | 'fake';
 
-export interface MemoryDataOptions {
-  /** Store root (default: the repo's store/ folder). */
-  storeDir?: string;
-  runner?: RunnerChoice;
-}
+/** storeDir, runner and the live-model settings, as for `soa memory`. */
+export type MemoryDataOptions = MemoryCommandOptions;
 
 export interface VerifyResult {
   memory: RefinedMemory;
@@ -109,9 +119,33 @@ export class MemoryData {
     return this.ctx.testRunner() ?? 'fake';
   }
 
-  /** Fixture commits, e.g. memtest-v1 … memtest-v5. */
+  /** "tests: real pytest" or "tests: simulated (pytest not installed)", without starting a sandbox. */
+  testsLabel(): string {
+    return testsLabel(this.ctx.expectedTestRunner());
+  }
+
+  /** Fixture commits memtest-v1 … memtest-v5, then "live-playground". */
   commits(): string[] {
     return knownCommits();
+  }
+
+  isLiveCommit(commit: string): boolean {
+    return commit === LIVE_COMMIT;
+  }
+
+  /** Absolute path of the editable playground folder (store/playground/memtest-live). */
+  get playgroundDir(): string {
+    return this.ctx.playgroundDir;
+  }
+
+  /** The file to open during the demo. */
+  get playgroundFile(): string {
+    return path.join(this.playgroundDir, VALIDATORS_FILE);
+  }
+
+  /** Restores the playground from memtest-v1. Returns its path. */
+  resetPlayground(): string {
+    return resetPlayground(this.ctx.playgroundRoot);
   }
 
   /** Commits a note can be checked at: the fixture commits for memtest repos, else none. */
@@ -119,12 +153,11 @@ export class MemoryData {
     return memory.repo.startsWith('memtest/') ? this.commits() : [];
   }
 
-  /** Seeds the store (same as `soa memory seed`) when it has no notes. Returns true if it seeded. */
-  async ensureSeeded(): Promise<boolean> {
-    if ((await this.loadNotes()).length > 0) return false;
+  /** Seeds the store (same as `soa memory seed`) when it has no notes. Null when it did not seed. */
+  async ensureSeeded(): Promise<SeedResult | null> {
+    if ((await this.loadNotes()).length > 0) return null;
     this.verifier();
-    await seedMemories(this.ctx);
-    return true;
+    return seedMemories(this.ctx);
   }
 
   /** All notes, oldest first (ids sort by creation time). */
@@ -268,6 +301,17 @@ export class MemoryData {
       }
     }
     return out;
+  }
+
+  /** Who wrote each card ({ memory_id: label }), as recorded by seed. */
+  readWrittenBySync(): Record<string, string> {
+    const file = path.join(this.storeDir, WRITTEN_BY_FILE);
+    if (!fs.existsSync(file)) return {};
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string>;
+    } catch {
+      return {};
+    }
   }
 
   /** The cached stale-set result, if one was run before. */

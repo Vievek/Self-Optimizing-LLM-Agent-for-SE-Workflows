@@ -6,9 +6,12 @@ import {
   CodeVerifier,
   FIXTURE_REPOS,
   isPytestAvailable,
+  LIVE_COMMIT,
   makeFixtureSandbox,
+  PLAYGROUND_REPO,
   MemoryAgent,
   NoteRepository,
+  type CardWriter,
   type FixtureSandbox,
   type MemoryAgentOptions,
 } from '@soa/memory-agent';
@@ -30,6 +33,25 @@ export interface MemoryCommandOptions {
   storeDir?: string;
   /** auto = real pytest if `python3 -m pytest --version` works, else the fake runner. */
   runner?: RunnerChoice;
+  /** Live model for note construction; null turns it off. Default: from HF_TOKEN + SOA_LIVE_LLM=1. */
+  liveModel?: LiveModel | null;
+  /** Timeout for the live model, in ms (default 20 s). */
+  liveModelTimeoutMs?: number;
+}
+
+/** A real model the seed may use to write the scenario's memory card. */
+export type LiveModel = CardWriter;
+
+let pytestAvailable: boolean | undefined;
+/** isPytestAvailable(), asked once per process. */
+export function pytestWorks(): boolean {
+  pytestAvailable ??= isPytestAvailable();
+  return pytestAvailable;
+}
+
+/** "tests: real pytest" or "tests: simulated (pytest not installed)". */
+export function testsLabel(runner: 'pytest' | 'fake'): string {
+  return runner === 'pytest' ? 'tests: real pytest' : 'tests: simulated (pytest not installed)';
 }
 
 /** Shared state for one `soa memory` invocation. Call close() when done. */
@@ -37,26 +59,51 @@ export class MemoryContext {
   readonly storeDir: string;
   readonly store: FileStore;
   readonly repository: NoteRepository;
+  readonly options: MemoryCommandOptions;
   private readonly runnerChoice: RunnerChoice;
   private fixture?: FixtureSandbox;
   private usedPytest = false;
 
   constructor(options: MemoryCommandOptions = {}) {
+    this.options = options;
     this.storeDir = path.resolve(options.storeDir ?? DEFAULT_STORE_DIR);
     this.store = new FileStore(this.storeDir);
     this.repository = new NoteRepository(this.store);
     this.runnerChoice = options.runner ?? 'auto';
   }
 
-  /** A verifier over the fixture repos; the sandbox is created on first use. */
+  /** store/playground: holds the editable memtest-live copy. */
+  get playgroundRoot(): string {
+    return path.join(this.storeDir, 'playground');
+  }
+
+  /** The folder to edit during a live demo (store/playground/memtest-live). */
+  get playgroundDir(): string {
+    return path.join(this.playgroundRoot, PLAYGROUND_REPO);
+  }
+
+  /**
+   * A verifier over the fixture repos, plus the live playground for commit "live-playground".
+   * The sandboxes (and the playground, if missing) are created on first use.
+   */
   verifier(): CodeVerifier {
     if (!this.fixture) {
       this.usedPytest =
-        this.runnerChoice === 'pytest' || (this.runnerChoice === 'auto' && isPytestAvailable());
+        this.runnerChoice === 'pytest' || (this.runnerChoice === 'auto' && pytestWorks());
       const workDirRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-cli-'));
-      this.fixture = makeFixtureSandbox({ fakeTests: !this.usedPytest, workDirRoot });
+      this.fixture = makeFixtureSandbox({
+        fakeTests: !this.usedPytest,
+        workDirRoot,
+        playgroundRoot: this.playgroundRoot,
+      });
     }
-    return new CodeVerifier({ sandbox: this.fixture.sandbox });
+    const live = this.fixture.liveSandbox;
+    return new CodeVerifier({
+      sandbox: this.fixture.sandbox,
+      ...(live
+        ? { commitSandboxes: { [LIVE_COMMIT]: { sandbox: live, workspaceKey: PLAYGROUND_REPO } } }
+        : {}),
+    });
   }
 
   agent(llm: MemoryAgentOptions['llm'] = new MockLlmProvider()): MemoryAgent {
@@ -69,13 +116,17 @@ export class MemoryContext {
     return this.usedPytest ? 'pytest' : 'fake';
   }
 
+  /** The runner verifier() uses, or will use, without creating any sandbox. */
+  expectedTestRunner(): 'pytest' | 'fake' {
+    const used = this.testRunner();
+    if (used) return used;
+    if (this.runnerChoice === 'pytest') return 'pytest';
+    return this.runnerChoice === 'auto' && pytestWorks() ? 'pytest' : 'fake';
+  }
+
   /** One dim line naming the test runner. Call after verifier(). */
   runnerLine(): string {
-    return dim(
-      this.usedPytest
-        ? 'Test runner: real pytest (python3 -m pytest)'
-        : 'Test runner: fake runner (pytest not available; simulates pytest on the fixture repos)',
-    );
+    return dim(testsLabel(this.usedPytest ? 'pytest' : 'fake'));
   }
 
   close(): void {
@@ -83,11 +134,12 @@ export class MemoryContext {
   }
 }
 
-/** Fixture commits the verifier can check out, e.g. memtest-v1. */
+/** Fixture commits the verifier can check out (memtest-v1 … v5), then "live-playground". */
 export function knownCommits(): string[] {
-  return fs
+  const fixtures = fs
     .readdirSync(FIXTURE_REPOS, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+  return [...fixtures, LIVE_COMMIT];
 }

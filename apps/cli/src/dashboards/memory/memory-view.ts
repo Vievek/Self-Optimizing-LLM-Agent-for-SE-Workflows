@@ -25,6 +25,8 @@ import {
   renderStageCard,
 } from '../../components/index.js';
 import { renderChecklist } from '../../commands/memory/verify.js';
+import { testsLabel } from '../../commands/memory/context.js';
+import { OFFLINE_TOAST } from '../../commands/memory/seed.js';
 import {
   MemoryData,
   type MemoryDataOptions,
@@ -173,10 +175,17 @@ function wrap(text: string, width: number): string[] {
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
-function runnerText(runner: TestRunnerName | undefined): string {
-  if (runner === 'pytest') return 'real pytest';
-  if (runner === 'fake') return 'fake runner (no pytest)';
-  return 'not started';
+/** "real pytest" / "simulated (pytest not installed)", for rows labelled "tests". */
+function runnerText(runner: TestRunnerName): string {
+  return testsLabel(runner).replace(/^tests: /, '');
+}
+
+/** Cuts text into `width`-column pieces (for long paths that have no spaces). */
+function chunk(text: string, width: number): string[] {
+  const w = Math.max(8, width);
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i += w) out.push(text.slice(i, i + w));
+  return out.length ? out : [''];
 }
 
 export class MemoryDashboardView implements DashboardView {
@@ -190,6 +199,7 @@ export class MemoryDashboardView implements DashboardView {
 
   private notes: RefinedMemory[] = [];
   private decisions: MemoryDecision[] = [];
+  private writtenBy: Record<string, string> = {};
   private staleEval?: StaleEvalResult;
   private replay?: ScenarioReplay;
   private replayPos = 0;
@@ -219,6 +229,7 @@ export class MemoryDashboardView implements DashboardView {
     this.notes = this.data.loadNotesSync();
     this.decisions = this.data.readDecisionLogSync(Number.POSITIVE_INFINITY);
     this.staleEval = this.data.readStaleEvalSync() ?? this.staleEval;
+    this.writtenBy = this.data.readWrittenBySync();
     this.snapshotLoaded = true;
   }
 
@@ -226,26 +237,35 @@ export class MemoryDashboardView implements DashboardView {
     if (!this.snapshotLoaded) this.refresh();
   }
 
-  /** Seeds an empty store, loads the replay and runs the stale eval once. */
-  async prepare(): Promise<void> {
-    await this.data.ensureSeeded();
+  /**
+   * Seeds an empty store, loads the replay and runs the stale eval once. Returns the toast text:
+   * OFFLINE_TOAST when the live model was asked for but the canned card was used.
+   */
+  async prepare(): Promise<string> {
+    const seeded = await this.data.ensureSeeded();
     this.refresh();
     this.replay = await this.data.replayScenario();
     if (!this.staleEval) this.staleEval = await this.data.runStaleEval();
     this.refresh();
     this.prepared = true;
+    if (seeded?.offlineReason !== undefined) return OFFLINE_TOAST;
+    return `Memory store ready · ${this.notes.length} memories`;
   }
 
   enter(ctx: ViewContext): void {
     if (this.prepared) return;
-    void ctx.runTask(
-      'Loading memory store',
-      async () => {
-        await this.prepare();
-        return `Memory store ready · ${this.notes.length} memories`;
-      },
-      { expectedMs: 1500 },
-    );
+    void ctx.runTask('Loading memory store', () => this.prepare(), { expectedMs: 1500 });
+  }
+
+  /** Who wrote this card: "Qwen2.5-Coder-7B (live)", "canned card (offline)", ... */
+  private author(m: RefinedMemory): string {
+    return this.writtenBy[m.memory_id] ?? 'unknown (seeded before this was recorded)';
+  }
+
+  /** Who wrote the scenario card (the one note built by a model). */
+  private scenarioAuthor(): string {
+    const m = this.notes.find((n) => !n.source_task_id.startsWith('stale-set__'));
+    return m ? this.author(m) : 'no scenario card yet';
   }
 
   close(): void {
@@ -332,6 +352,16 @@ export class MemoryDashboardView implements DashboardView {
           this.verifyCommit = (this.verifyCommit + (key === 'right' ? 1 : n - 1)) % n;
           return true;
         }
+        if (key === 'p') {
+          void ctx.runTask('Resetting playground', async () => {
+            this.data.resetPlayground();
+            if (this.verifyResult && this.data.isLiveCommit(this.verifyResult.commit)) {
+              this.verifyResult = undefined;
+            }
+            return 'Playground reset from memtest-v1';
+          });
+          return true;
+        }
         if (enter) {
           const note = this.selectedNote(state);
           const commit = this.commits()[this.verifyCommit];
@@ -396,7 +426,7 @@ export class MemoryDashboardView implements DashboardView {
       case TAB.memories:
         return [h('↑↓', 'note'), h('r', 'reload', 3)];
       case TAB.verify:
-        return [h('↑↓', 'note'), h('←→', 'commit'), h('↵', 'verify')];
+        return [h('↑↓', 'note'), h('←→', 'commit'), h('↵', 'verify'), h('p', 'reset playground')];
       case TAB.focus:
         return [h('n', 'next step'), h('r', 'restart', 3)];
       case TAB.retrieve:
@@ -424,7 +454,13 @@ export class MemoryDashboardView implements DashboardView {
     const theme = getTheme(state.theme);
     const { width, height } = state;
 
-    const header = renderTopHeader('soa memory', this.title, 'LIVE · fixture repos', theme, width);
+    const header = renderTopHeader(
+      'soa memory',
+      this.title,
+      `LIVE · fixture repos · ${this.data.testsLabel()}`,
+      theme,
+      width,
+    );
     const controlRow = renderControlBar({
       themeName: state.theme,
       tabs: this.tabs,
@@ -510,6 +546,7 @@ export class MemoryDashboardView implements DashboardView {
         row('memories', String(total)),
         row('links', String(links)),
         row('decisions', `${this.decisions.length} logged`),
+        row('written by', this.scenarioAuthor()),
         '',
         rule,
         '',
@@ -525,7 +562,7 @@ export class MemoryDashboardView implements DashboardView {
           row('false alarms', `${s.falseAlarms} of ${s.verifiedExpected} verified`),
           row('accuracy', `${pct(s.accuracy)} (${s.correct}/${s.total})`),
           row('avg check', `${s.avgDurationMs.toFixed(1)} ms · 0 model tokens`),
-          row('runner', runnerText(ev.runner)),
+          row('tests', runnerText(ev.runner)),
           `  ${theme.fgDim}ran ${ev.ranAt.slice(0, 16).replace('T', ' ')} UTC · [r] re-run${ANSI.reset}`,
         );
       } else {
@@ -613,6 +650,7 @@ export class MemoryDashboardView implements DashboardView {
       ` ${theme.accent}${ANSI.bold}${m.memory_id}${ANSI.reset}  ${statusBadge(status, theme)}`,
       ...field('Repo', m.repo),
       ...field('Source task', m.source_task_id),
+      ...field('Written by', this.author(m)),
       '',
       ...field('Task', n.task),
       ...field('Problem', n.problem),
@@ -641,18 +679,47 @@ export class MemoryDashboardView implements DashboardView {
 
   // --- Verify ---------------------------------------------------------------
 
-  private commitPicker(selected: number, theme: ThemeColors): string {
-    const pills = this.commits().map((c, i) => renderPill(c, i === selected, theme));
-    return ` ${theme.fgMuted}commit${ANSI.reset} ${theme.accent}◀${ANSI.reset} ${pills.join(' ')} ${theme.accent}▶${ANSI.reset}`;
+  /** All commits as pills when they fit in `width`, else just the selected one with "n/N". */
+  private commitPicker(selected: number, theme: ThemeColors, width: number): string {
+    const commits = this.commits();
+    const arrow = (a: string) => `${theme.accent}${a}${ANSI.reset}`;
+    const label = ` ${theme.fgMuted}commit${ANSI.reset} `;
+    const all = commits.reduce((sum, c) => sum + c.length + 3, 0) + 12;
+    if (all <= width) {
+      const pills = commits.map((c, i) => renderPill(c, i === selected, theme));
+      return `${label}${arrow('◀')} ${pills.join(' ')} ${arrow('▶')}`;
+    }
+    const current = commits[selected] ?? '';
+    return `${label}${arrow('◀')} ${renderPill(current, true, theme)} ${arrow('▶')} ${theme.fgDim}${selected + 1}/${commits.length}${ANSI.reset}`;
+  }
+
+  /** Where to edit, shown while "live-playground" is picked. */
+  private playgroundLines(theme: ThemeColors, innerWidth: number): string[] {
+    const w = innerWidth - 4;
+    return [
+      ` ${sectionLabel('Live playground · edit, save, press ↵', theme)}`,
+      ` ${theme.fgMuted}folder${ANSI.reset}`,
+      ...chunk(this.data.playgroundDir, w).map((l) => `   ${theme.accent}${l}${ANSI.reset}`),
+      ` ${theme.fgMuted}open${ANSI.reset}`,
+      ...chunk(this.data.playgroundFile, w).map((l) => `   ${theme.accent}${l}${ANSI.reset}`),
+      ` ${theme.fgDim}[p] reset to memtest-v1${ANSI.reset}`,
+      '',
+    ];
   }
 
   private verifyPanels(state: TuiState, theme: ThemeColors): [PanelSpec, PanelSpec, number] {
     const index = Math.min(state.selectedItemIndex, Math.max(0, this.notes.length - 1));
     const note = this.notes[index];
     const commit = this.commits()[this.verifyCommit] ?? '';
-    const head = [this.commitPicker(this.verifyCommit, theme), ''];
+    const head = (w: number) => [this.commitPicker(this.verifyCommit, theme, w), ''];
+    const live = this.data.isLiveCommit(commit);
 
     const buildResult = (innerWidth: number): string[] => {
+      const top = live ? this.playgroundLines(theme, innerWidth) : [];
+      return [...top, ...buildVerdict(innerWidth)];
+    };
+
+    const buildVerdict = (innerWidth: number): string[] => {
       if (!note) return this.emptyStore(theme);
       const r = this.verifyResult;
       const fresh = r && r.memory.memory_id === note.memory_id && r.commit === commit;
@@ -661,7 +728,7 @@ export class MemoryDashboardView implements DashboardView {
         return [
           ` ${theme.fg}${ANSI.bold}${note.memory_id}${ANSI.reset} ${theme.fgMuted}at${ANSI.reset} ${theme.accent}${commit}${ANSI.reset}`,
           '',
-          ` ${theme.fgMuted}Press${ANSI.reset} ${theme.accent}↵${ANSI.reset} ${theme.fgMuted}to run the code verifier on the fixture repo.${ANSI.reset}`,
+          ` ${theme.fgMuted}Press${ANSI.reset} ${theme.accent}↵${ANSI.reset} ${theme.fgMuted}to run the code verifier ${live ? 'on the playground files as they are now' : 'on the fixture repo'}.${ANSI.reset}`,
           '',
           ` ${theme.fgMuted}Stored status${ANSI.reset}  ${statusBadge(s, theme)} ${theme.fgDim}checked at ${this.checkedAt(note)}${ANSI.reset}`,
           ...wrap(note.verification.details, innerWidth - 2).map(
@@ -682,7 +749,7 @@ export class MemoryDashboardView implements DashboardView {
             ` ${theme.fgMuted}${i === 0 ? 'Details  ' : '         '}${ANSI.reset}${theme.fg}${l}${ANSI.reset}`,
         ),
         ` ${theme.fgMuted}Time     ${ANSI.reset}${theme.fg}${o.durationMs} ms · ${r.tokens} model tokens${ANSI.reset}`,
-        ` ${theme.fgMuted}Runner   ${ANSI.reset}${theme.fg}${runnerText(r.runner)}${ANSI.reset}`,
+        ` ${theme.fg}${ANSI.bold}${testsLabel(r.runner)}${ANSI.reset}`,
         '',
         ` ${theme.fgDim}Saved to the store and logged to logs/memory-decisions.jsonl.${ANSI.reset}`,
       ];
@@ -692,8 +759,8 @@ export class MemoryDashboardView implements DashboardView {
       {
         title: 'Pick a memory',
         active: true,
-        build: (w) => [...head, ...this.noteRows(state, theme, w, index)],
-        focus: [head.length + index, head.length + index + 1],
+        build: (w) => [...head(w), ...this.noteRows(state, theme, w, index)],
+        focus: [2 + index, 3 + index],
       },
       { title: 'Code verifier', build: buildResult },
       0.5,
@@ -790,9 +857,9 @@ export class MemoryDashboardView implements DashboardView {
         ? this.retrieveResult
         : undefined;
 
-    const buildCandidates = (): string[] => {
+    const buildCandidates = (innerWidth: number): string[] => {
       const lines = [
-        this.commitPicker(this.retrieveCommit, theme),
+        this.commitPicker(this.retrieveCommit, theme, innerWidth),
         '',
         ` ${theme.fgMuted}query${ANSI.reset}  ${theme.fg}"${RETRIEVE_QUERY}"${ANSI.reset}`,
         ` ${theme.fgMuted}repo${ANSI.reset}   ${theme.fg}${RETRIEVE_REPO}${ANSI.reset}`,
@@ -832,7 +899,7 @@ export class MemoryDashboardView implements DashboardView {
           row('returned', String(r.returned)),
           row('filtered', `${r.filtered} stale`),
           row('time', `${r.durationMs} ms · 0 model tokens`),
-          row('runner', runnerText(r.runner)),
+          row('tests', runnerText(r.runner)),
         );
       } else {
         lines.push(`  ${theme.fgMuted}Not run at ${commit} yet.${ANSI.reset}`);

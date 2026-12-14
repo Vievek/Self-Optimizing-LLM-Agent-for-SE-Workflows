@@ -1,6 +1,6 @@
 export const PACKAGE_NAME = '@soa/memory-agent';
 
-export { MemoryAgent, DECISION_LOG } from './memory-agent.js';
+export { MemoryAgent, DECISION_LOG, SUMMARIES_DIR } from './memory-agent.js';
 export type {
   MemoryAgentUsage,
   MemoryDecision,
@@ -9,6 +9,14 @@ export type {
 } from './memory-agent.js';
 export { buildNote, FALLBACK_TAG, UNRESOLVED_TAG } from './notes/note-builder.js';
 export type { BuildNoteResult } from './notes/note-builder.js';
+export {
+  buildNoteLiveOrFallback,
+  liveModelFromEnv,
+  liveModelRequested,
+  shortModelName,
+  LIVE_MODEL_TIMEOUT_MS,
+} from './notes/live-model.js';
+export type { CardResult, CardWriter } from './notes/live-model.js';
 export { findLinks, MIN_LINK_SCORE, DEFAULT_MAX_LINKS } from './notes/linker.js';
 export type { MemoryAgentOptions } from './options.js';
 export { NoteRepository, NOTES_DIR } from './repository/note-repository.js';
@@ -59,5 +67,12 @@ export {
   fakeValidatorTestRunner,
   isPytestAvailable,
   makeFixtureSandbox,
+  ensurePlayground,
+  resetPlayground,
+  playgroundDir,
+  LIVE_COMMIT,
+  PLAYGROUND_REPO,
+  PLAYGROUND_SOURCE,
+  SIMULATED_FAILURE,
 } from './dev/fixture-sandbox.js';
 export type { FixtureSandbox, FixtureSandboxSetup } from './dev/fixture-sandbox.js';

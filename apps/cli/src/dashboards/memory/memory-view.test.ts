@@ -5,11 +5,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TuiApp } from '../../tui/app.js';
 import { stripAnsi } from '../../theme/text.js';
 import { MemoryDashboardView } from './memory-view.js';
+
+// Real verification runs in a sandbox; under a full parallel test run it can take a few seconds.
+vi.setConfig({ testTimeout: 20_000 });
 import { MemoryData } from './memory-data.js';
 
 // A temp store and the fake test runner: no python, nothing written to the repo's store/.
 const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-tui-test-'));
-const options = { storeDir, runner: 'fake' as const };
+const options = { storeDir, runner: 'fake' as const, liveModel: null };
 const views: MemoryDashboardView[] = [];
 
 function makeApp(columns = 140, rows = 44): { app: TuiApp; view: MemoryDashboardView } {
@@ -25,7 +28,8 @@ const frame = (app: TuiApp) => stripAnsi(app.renderCurrent());
 const goToTab = (app: TuiApp, tab: number) => {
   while (app.getState().activeTab !== tab) app.handleInput('tab');
 };
-const settle = (app: TuiApp) => vi.waitFor(() => expect(app.isBusy()).toBe(false));
+const settle = (app: TuiApp) =>
+  vi.waitFor(() => expect(app.isBusy()).toBe(false), { timeout: 15_000 });
 const noteIds = () =>
   fs
     .readdirSync(path.join(storeDir, 'memory/notes'))
@@ -49,7 +53,7 @@ describe('memory data layer', () => {
   it('seeds an empty store once, then leaves it alone', async () => {
     expect(noteIds()).toHaveLength(6);
     const data = new MemoryData(options);
-    expect(await data.ensureSeeded()).toBe(false);
+    expect(await data.ensureSeeded()).toBeNull();
     expect(noteIds()).toHaveLength(6);
     data.close();
   });
@@ -86,7 +90,7 @@ describe('memory dashboard tabs (live data)', () => {
     expect(out).toMatch(/false alarms +0 of 3 verified/);
     expect(out).toMatch(/accuracy +100\.0% \(16\/16\)/);
     expect(out).toMatch(/avg check +[\d.]+ ms/);
-    expect(out).toContain('fake runner');
+    expect(out).toContain('simulated (pytest not installed)');
   });
 
   it('Pipeline: r re-runs the evaluation with the busy indicator', async () => {
@@ -129,7 +133,7 @@ describe('memory dashboard tabs (live data)', () => {
     expect(out).toContain('✔ 1/1 evidence tests pass');
     expect(out).toMatch(/Status +VERIFIED/);
     expect(out).toMatch(/\d+ ms · 0 model tokens/);
-    expect(out).toContain('fake runner');
+    expect(out).toContain('simulated (pytest not installed)');
     expect(app.getToast()).toBe(`[ ✔ DONE ] ${scenarioId} at memtest-v1: VERIFIED`);
 
     app.handleInput({ name: 'right' }); // memtest-v2
