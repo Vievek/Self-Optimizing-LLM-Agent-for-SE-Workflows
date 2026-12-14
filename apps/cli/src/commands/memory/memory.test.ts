@@ -8,7 +8,7 @@ import { stripAnsi } from './colors.js';
 // Every test runs against a temp store and the fixture sandbox with the fake test runner.
 const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-cli-test-'));
 const run = async (...args: string[]) =>
-  stripAnsi(await runMemoryCommand(args, { storeDir, runner: 'fake' }));
+  stripAnsi(await runMemoryCommand(args, { storeDir, runner: 'fake', liveModel: null }));
 
 const noteIds = () =>
   fs
@@ -60,8 +60,8 @@ describe('soa memory with a seeded store', () => {
     );
     expect(seedOut).toContain('scenario username-regex');
     expect(seedOut).toContain('stale-set test-now-fails-v4');
-    expect(seedOut).toContain('mock model, 0 tokens');
-    expect(seedOut).toContain('Test runner: fake runner');
+    expect(seedOut).toContain('written by canned card (offline), 0 tokens');
+    expect(seedOut).toContain('tests: simulated (pytest not installed)');
   });
 
   it('list shows the header counts and one row per memory', async () => {
@@ -122,7 +122,7 @@ describe('soa memory with a seeded store', () => {
     expect(out).toContain('Status:   STALE');
     expect(out).toContain('Details:  Fix no longer present in auth/validators.py.');
     expect(out).toMatch(/Time: +\d+ ms · 0 model tokens/);
-    expect(out).toContain('Test runner: fake runner');
+    expect(out).toContain('tests: simulated (pytest not installed)');
 
     expect(await run('show', firstId)).toContain('Status:           stale');
     expect(await run('list')).toContain('0 verified · 4 stale');
@@ -150,7 +150,7 @@ describe('soa memory with a seeded store', () => {
 
   it('verify explains bad input instead of throwing', async () => {
     expect(await run('verify', firstId, 'memtest-v9')).toBe(
-      'Unknown commit "memtest-v9". Available: memtest-v1, memtest-v2, memtest-v3, memtest-v4, memtest-v5.',
+      'Unknown commit "memtest-v9". Available: memtest-v1, memtest-v2, memtest-v3, memtest-v4, memtest-v5, live-playground.',
     );
     expect(await run('verify', 'mem_nope', 'memtest-v1')).toContain('No memory with id "mem_nope"');
     expect(await run('verify', firstId)).toContain('Usage: soa memory verify <id> <commit>');
@@ -169,14 +169,14 @@ describe('soa memory with a seeded store', () => {
     expect(out).toContain('False alarms: 0');
     expect(out).toMatch(/Accuracy: +100\.0%/);
     expect(out).toMatch(/Avg time: +[\d.]+ ms per case/);
-    expect(out).toContain('Test runner: fake runner');
+    expect(out).toContain('tests: simulated (pytest not installed)');
   });
 });
 
 describe('soa memory with a broken note file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-cli-bad-'));
   const runBad = async (...args: string[]) =>
-    stripAnsi(await runMemoryCommand(args, { storeDir: dir, runner: 'fake' }));
+    stripAnsi(await runMemoryCommand(args, { storeDir: dir, runner: 'fake', liveModel: null }));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   beforeAll(async () => {
