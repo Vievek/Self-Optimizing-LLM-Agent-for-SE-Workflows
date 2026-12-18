@@ -27,6 +27,13 @@ import { ToolExecutor } from './tools/tool-executor.js';
 import { ReactAgent } from './react/react-agent.js';
 import { createReActLlmCaller } from './llm-bridge.js';
 import { WorkspaceGraphBuilder } from '../retrieval/graph/workspace-graph-builder.js';
+import {
+  JsonVectorIndex,
+  RetrievalAgent,
+  RetrievalStrategyPolicy,
+  VectorRetriever,
+} from '../retrieval/index.js';
+import { buildRetrievalSpanFromToolResult } from './tools/handlers/retrieve-context.js';
 
 export class AgentRunner {
   private readonly registry: ToolRegistry;
@@ -129,6 +136,44 @@ export class AgentRunner {
 
     // 3. Initialize Components
     const activeModelsConfig = options.providerRegistry?.getConfig();
+
+    // Initialize VectorRetriever & Adaptive RetrievalAgent if AST retriever is attached
+    if (!context.vectorRetriever && context.workingDir && options.providerRegistry) {
+      try {
+        const embedProvider = options.providerRegistry.getProvider('embed');
+        const vectorRetriever = new VectorRetriever(new JsonVectorIndex(), embedProvider, {
+          config: options.config?.retrieval,
+        });
+        const vecStats = await vectorRetriever.indexWorkspace(context.workingDir);
+        context.vectorRetriever = vectorRetriever;
+        console.log(
+          `🧭 [${vecStats.fromCache ? 'Loaded cached' : 'Built'} Vector Index] ${vecStats.totalChunks} semantic chunks across ${vecStats.indexedFilesCount} files (${vecStats.updatedFilesCount} updated)`,
+        );
+      } catch {
+        // NFR08 graceful fallback: continue with AST Graph only when embeddings are unavailable
+      }
+    }
+
+    if (!context.retrievalAgent && context.retriever) {
+      let policySlmProvider;
+      try {
+        policySlmProvider = options.providerRegistry?.getProvider('slm');
+      } catch {
+        // Non-blocking fallback to deterministic policy rules
+      }
+      const mode = options.retrievalStrategyMode ?? 'adaptive';
+      const policy = new RetrievalStrategyPolicy({
+        defaultMode: mode,
+        slmProvider: policySlmProvider,
+        slmModel: activeModelsConfig?.small?.model,
+      });
+      context.retrievalAgent = new RetrievalAgent(context.retriever, {
+        vectorRetriever: context.vectorRetriever,
+        policy,
+        config: options.config?.retrieval,
+        mode,
+      });
+    }
     const planGenerator = new PlanGenerator({
       config: options.config?.planning,
       promptsConfig: options.config?.prompts,
@@ -440,9 +485,25 @@ export class AgentRunner {
         }
 
         for (const call of toolCalls) {
+          const toolStartIso = new Date().toISOString();
           const { result, spanAttributes } = await toolExecutor.execute(call, context);
+          const toolEndIso = new Date().toISOString();
 
-          recordSpan('tool_call', spanAttributes, spanAttributes.status);
+          const toolSpanId = recordSpan('tool_call', spanAttributes, spanAttributes.status);
+
+          if (call.toolName === 'retrieve_context') {
+            const retrievalSpan = buildRetrievalSpanFromToolResult(result.data, {
+              traceId,
+              parentSpanId: rootSpanId,
+              toolSpanId,
+              startTs: toolStartIso,
+              endTs: toolEndIso,
+              status: spanAttributes.status,
+            });
+            if (retrievalSpan) {
+              spans.push(retrievalSpan);
+            }
+          }
 
           if (call.toolName === 'run_tests' && result.data) {
             const testData = result.data as { passed?: number; failed?: number; errors?: number };

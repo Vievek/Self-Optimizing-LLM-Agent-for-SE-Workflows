@@ -123,6 +123,12 @@ export const TOOL_DEFINITIONS = {
       properties: {
         query: { type: 'string', description: 'Symbol, function, class, or keyword to retrieve' },
         hops: { type: 'number', description: 'Graph traversal hop depth (1 to 3)' },
+        strategy: {
+          type: 'string',
+          enum: ['auto', 'graph', 'vector', 'hybrid'],
+          description:
+            'Optional retrieval strategy override ("auto" lets the RetrievalAgent choose per query)',
+        },
       },
       required: ['query'],
     },

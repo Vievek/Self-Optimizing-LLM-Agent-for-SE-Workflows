@@ -3,6 +3,7 @@ import { SCHEMA_VERSION, TraceSpanSchema, PromptSpanAttributesSchema } from '@so
 import { TraceSpan } from '../types.js';
 import { createDefaultToolRegistry, ToolRegistry } from '../tools/tool-registry.js';
 import { ToolExecutor } from '../tools/tool-executor.js';
+import { buildRetrievalSpanFromToolResult } from '../tools/handlers/retrieve-context.js';
 import { PromptBuilder } from '../prompts/prompt-builder.js';
 import { ConversationHistoryManager, compactToolOutput } from '../context/index.js';
 import { ToolCallParser } from './tool-call-parser.js';
@@ -83,6 +84,7 @@ export class ReactAgent {
     let consecutiveInspections = 0;
     let turnsWithoutProgress = 0;
     let previousWrittenCount = writtenFiles.size;
+    let priorRetrievalFailures = 0;
 
     while (turn < maxTurns) {
       turn += 1;
@@ -203,8 +205,18 @@ export class ReactAgent {
             continue;
           }
 
+          const execCall =
+            call.toolName === 'retrieve_context' &&
+            priorRetrievalFailures > 0 &&
+            call.args.prior_failures === undefined
+              ? { ...call, args: { ...call.args, prior_failures: priorRetrievalFailures } }
+              : call;
+
           const toolStartIso = new Date().toISOString();
-          const { result, spanAttributes } = await this.toolExecutor.execute(call, params.context);
+          const { result, spanAttributes } = await this.toolExecutor.execute(
+            execCall,
+            params.context,
+          );
           const toolEndIso = new Date().toISOString();
           toolCallsExecuted += 1;
           console.log(
@@ -212,9 +224,10 @@ export class ReactAgent {
           );
 
           // Record ToolCallSpan telemetry
+          const toolSpanId = crypto.randomBytes(8).toString('hex');
           const toolSpan = TraceSpanSchema.parse({
             schema_version: SCHEMA_VERSION,
-            span_id: crypto.randomBytes(8).toString('hex'),
+            span_id: toolSpanId,
             trace_id: traceId,
             parent_span_id: parentSpanId,
             name: 'tool_call',
@@ -225,6 +238,27 @@ export class ReactAgent {
             links: [],
           });
           spans.push(toolSpan);
+
+          if (call.toolName === 'retrieve_context') {
+            const retrievalSpan = buildRetrievalSpanFromToolResult(result.data, {
+              traceId,
+              parentSpanId,
+              toolSpanId,
+              startTs: toolStartIso,
+              endTs: toolEndIso,
+              status: spanAttributes.status,
+            });
+            if (retrievalSpan) {
+              spans.push(retrievalSpan);
+            }
+            const resultIds =
+              result.data && typeof result.data === 'object' && 'resultIds' in result.data
+                ? (result.data as { resultIds?: unknown[] }).resultIds
+                : undefined;
+            if (result.status === 'error' || (Array.isArray(resultIds) && resultIds.length === 0)) {
+              priorRetrievalFailures += 1;
+            }
+          }
 
           if (call.toolName === 'run_tests' && result.data) {
             lastTestSummary = result.data as { passed?: number; failed?: number; errors?: number };
