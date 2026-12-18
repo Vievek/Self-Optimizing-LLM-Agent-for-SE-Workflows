@@ -12,7 +12,7 @@ import {
 import { keepStyle, visibleLength } from '../theme/text.js';
 import { MIN_COLS, MIN_ROWS, centerBlock, fitBlock, overlayBlock } from '../theme/layout.js';
 import type { DashboardView, TaskOptions, TuiState, ViewContext } from '../dashboards/types.js';
-import { ExecCoreDashboardView } from '../dashboards/exec-core/index.js';
+import { ExecCoreDashboardView, ExecRunnerService } from '../dashboards/exec-core/index.js';
 import { HeaeDashboardView } from '../dashboards/heae/index.js';
 import { MemoryDashboardView } from '../dashboards/memory/index.js';
 import { OrchDashboardView } from '../dashboards/orch/index.js';
@@ -444,7 +444,7 @@ export class TuiApp {
     }
 
     // Give active view first chance to consume the key (e.g. typing prompt)
-    if (this.activeView().handleKey?.(key, this.state)) {
+    if (this.activeView().handleKey?.(key, this.state, this.viewContext) === true) {
       return true;
     }
 
@@ -483,8 +483,6 @@ export class TuiApp {
       this.showToast(`Theme: ${getTheme().name}`, 'info');
       return true;
     }
-
-    if (this.activeView().handleKey?.(key, this.state, this.viewContext) === true) return true;
 
     const tabCount = this.activeView().tabs?.length ?? 0;
     if (key === 'tab' || key === 'right') {

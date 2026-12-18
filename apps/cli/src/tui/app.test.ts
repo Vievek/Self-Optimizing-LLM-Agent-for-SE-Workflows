@@ -537,7 +537,8 @@ describe('Execution Core Interactive Agent Console & Dynamic Real Data', () => {
     runner.resetToFresh();
 
     // Populate a test turn, span, and final resolution
-    (runner as any).state.turns = [
+    const runnerState = (runner as unknown as { state: Record<string, unknown> }).state;
+    runnerState.turns = [
       {
         turnIndex: 1,
         action: 'list_directory',
@@ -547,7 +548,7 @@ describe('Execution Core Interactive Agent Console & Dynamic Real Data', () => {
         status: 'ok',
       },
     ];
-    (runner as any).state.spans = [
+    runnerState.spans = [
       {
         span_id: 'span-abc-123',
         trace_id: 'trace-xyz-789',
@@ -558,7 +559,7 @@ describe('Execution Core Interactive Agent Console & Dynamic Real Data', () => {
         attributes: { tool_name: 'list_directory', args: { path: '.' }, output: 'Found files' },
       },
     ];
-    (runner as any).state.finalAnswer = 'Comprehensive project architecture report.';
+    runnerState.finalAnswer = 'Comprehensive project architecture report.';
 
     // Tab 0: Agent Console should render formatted report and omit Thinking card
     let out = stripAnsi(app.renderCurrent());

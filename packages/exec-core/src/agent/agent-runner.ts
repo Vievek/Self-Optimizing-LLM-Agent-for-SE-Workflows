@@ -387,7 +387,9 @@ export class AgentRunner {
                   ((options.config?.planning as Record<string, unknown> | undefined)
                     ?.max_turns_per_subtask as number) ??
                   (subtask.type === 'edit_multi_file' || subtask.type === 'edit_single_file'
-                    ? (subtask.id.includes('scaffold') ? 12 : 40)
+                    ? subtask.id.includes('scaffold')
+                      ? 12
+                      : 40
                     : 15)),
           previousContext: combinedPreviousContext.length > 0 ? combinedPreviousContext : undefined,
         });

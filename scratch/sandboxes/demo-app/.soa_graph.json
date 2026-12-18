@@ -13,9 +13,7 @@
       "imports": [
         {
           "sourceModule": "sqlite3",
-          "importedSymbols": [
-            "sqlite3"
-          ],
+          "importedSymbols": ["sqlite3"],
           "isWildcard": false,
           "lineNumber": 5
         }
@@ -29,10 +27,7 @@
       "endLine": 6,
       "kind": "function",
       "isAsync": false,
-      "params": [
-        "username",
-        "password"
-      ],
+      "params": ["username", "password"],
       "calls": []
     },
     {
@@ -46,9 +41,7 @@
       "imports": [
         {
           "sourceModule": "auth",
-          "importedSymbols": [
-            "authenticate"
-          ],
+          "importedSymbols": ["authenticate"],
           "isWildcard": false,
           "lineNumber": 3
         }
@@ -63,10 +56,7 @@
       "kind": "function",
       "isAsync": false,
       "params": [],
-      "calls": [
-        "input",
-        "authenticate"
-      ]
+      "calls": ["input", "authenticate"]
     },
     {
       "id": "module:src.auth",
@@ -79,9 +69,7 @@
       "imports": [
         {
           "sourceModule": "sqlite3",
-          "importedSymbols": [
-            "sqlite3"
-          ],
+          "importedSymbols": ["sqlite3"],
           "isWildcard": false,
           "lineNumber": 5
         }
@@ -95,10 +83,7 @@
       "endLine": 6,
       "kind": "function",
       "isAsync": false,
-      "params": [
-        "username",
-        "password"
-      ],
+      "params": ["username", "password"],
       "calls": []
     },
     {
@@ -112,9 +97,7 @@
       "imports": [
         {
           "sourceModule": "auth",
-          "importedSymbols": [
-            "authenticate"
-          ],
+          "importedSymbols": ["authenticate"],
           "isWildcard": false,
           "lineNumber": 3
         }
@@ -129,10 +112,7 @@
       "kind": "function",
       "isAsync": false,
       "params": [],
-      "calls": [
-        "input",
-        "authenticate"
-      ]
+      "calls": ["input", "authenticate"]
     },
     {
       "id": "module:.........routes.index",
@@ -145,9 +125,7 @@
       "imports": [
         {
           "sourceModule": "express",
-          "importedSymbols": [
-            "express"
-          ],
+          "importedSymbols": ["express"],
           "isWildcard": false,
           "lineNumber": 1
         }
@@ -164,25 +142,19 @@
       "imports": [
         {
           "sourceModule": "express",
-          "importedSymbols": [
-            "express"
-          ],
+          "importedSymbols": ["express"],
           "isWildcard": false,
           "lineNumber": 1
         },
         {
           "sourceModule": "../controllers/userController",
-          "importedSymbols": [
-            "userController"
-          ],
+          "importedSymbols": ["userController"],
           "isWildcard": false,
           "lineNumber": 3
         },
         {
           "sourceModule": "../controllers/dataController",
-          "importedSymbols": [
-            "dataController"
-          ],
+          "importedSymbols": ["dataController"],
           "isWildcard": false,
           "lineNumber": 4
         }
@@ -195,9 +167,7 @@
       "targetId": "module:sqlite3",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "sqlite3"
-        ]
+        "symbols": ["sqlite3"]
       }
     },
     {
@@ -210,9 +180,7 @@
       "targetId": "module:auth",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "authenticate"
-        ]
+        "symbols": ["authenticate"]
       }
     },
     {
@@ -235,9 +203,7 @@
       "targetId": "module:sqlite3",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "sqlite3"
-        ]
+        "symbols": ["sqlite3"]
       }
     },
     {
@@ -250,9 +216,7 @@
       "targetId": "module:auth",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "authenticate"
-        ]
+        "symbols": ["authenticate"]
       }
     },
     {
@@ -275,9 +239,7 @@
       "targetId": "module:express",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "express"
-        ]
+        "symbols": ["express"]
       }
     },
     {
@@ -285,9 +247,7 @@
       "targetId": "module:express",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "express"
-        ]
+        "symbols": ["express"]
       }
     },
     {
@@ -295,9 +255,7 @@
       "targetId": "module:../controllers/userController",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "userController"
-        ]
+        "symbols": ["userController"]
       }
     },
     {
@@ -305,9 +263,7 @@
       "targetId": "module:../controllers/dataController",
       "kind": "IMPORTS",
       "metadata": {
-        "symbols": [
-          "dataController"
-        ]
+        "symbols": ["dataController"]
       }
     }
   ]

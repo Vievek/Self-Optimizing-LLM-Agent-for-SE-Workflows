@@ -1,6 +1,6 @@
 import { OUTCOME_EVIDENCE_SCHEMA_VERSION } from '@soa/contracts';
 import { TaskLoader } from '@soa/eval-harness';
-import { MockExecCore, MockHeae } from '@soa/mocks';
+import { MockHeae } from '@soa/mocks';
 import { renderRecordTable } from './components/record-table.js';
 import { renderStageProgress, StageItem } from './components/stage-progress.js';
 import { renderContractCheckPanel } from './components/contract-check-panel.js';
@@ -45,15 +45,25 @@ export class CommandRegistry {
     // 2. soa exec - Run Execution Core task execution view
     this.register('exec', async (args) => {
       const prompt = args[0] || 'Analyze workspace and run test suite';
-      const runner = (await import('./dashboards/exec-core/index.js')).ExecRunnerService.getInstance();
+      const runner = (
+        await import('./dashboards/exec-core/index.js')
+      ).ExecRunnerService.getInstance();
       const state = runner.getState();
 
       const stages: StageItem[] = [
         { name: 'Load Task & Workspace', status: 'success' },
         { name: 'AST Retrieval', status: 'success' },
-        { name: 'Route Tier', status: 'success', detail: `${state.activeTier} (${state.activeModel}) score: ${state.routerScore}` },
+        {
+          name: 'Route Tier',
+          status: 'success',
+          detail: `${state.activeTier} (${state.activeModel}) score: ${state.routerScore}`,
+        },
         { name: 'Patch Generation', status: 'success' },
-        { name: 'Verify in Sandbox', status: 'success', detail: state.resolved ? 'All tests passed' : 'Verification complete' },
+        {
+          name: 'Verify in Sandbox',
+          status: 'success',
+          detail: state.resolved ? 'All tests passed' : 'Verification complete',
+        },
       ];
 
       const progress = renderStageProgress(stages);

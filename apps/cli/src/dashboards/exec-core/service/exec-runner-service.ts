@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { autoLoadEnv } from '../../../env.js';
-import { TraceSpanSchema, type TraceSpan } from '@soa/contracts';
-import { AgentRunner, createReActLlmCaller, WorkspaceGraphBuilder } from '@soa/exec-core';
+import { type TraceSpan } from '@soa/contracts';
+import { AgentRunner, createReActLlmCaller, type ChatMessage } from '@soa/exec-core';
 import { ProviderRegistry } from '@soa/llm';
 import { FixtureSandboxService } from '@soa/sandbox';
-import { getWorkspaceAstNodes } from '../views/ast-graph-view.js';
 import { exportReportToFile } from './clipboard-service.js';
 
 // Ensure workspace .env is loaded
@@ -21,11 +20,7 @@ export interface ExecLiveTurn {
 }
 
 export type TaskIntentType =
-  | 'full_scaffold'
-  | 'single_bug'
-  | 'multi_bug'
-  | 'explain_only'
-  | 'analyze_bug';
+  'full_scaffold' | 'single_bug' | 'multi_bug' | 'explain_only' | 'analyze_bug';
 
 export interface ExecPipelineStage {
   id: string;
@@ -126,22 +121,31 @@ export function correlateTurnsWithSpans(turns: ExecLiveTurn[], spans: TraceSpan[
           turn.observation = `Error: ${matchingSpan.attributes.error}`;
           turn.status = 'error';
         } else if (turn.action === 'write_file') {
-          const files = (matchingSpan?.attributes?.args as any)?.files;
-          const pathArg = (matchingSpan?.attributes?.args as any)?.path;
+          const spanArgs = matchingSpan?.attributes?.args as Record<string, unknown> | undefined;
+          const files = spanArgs?.files;
+          const pathArg = spanArgs?.path;
           if (Array.isArray(files)) {
-            const list = files.map((f: any) => f.path || f).join(', ');
+            const list = files
+              .map((f: unknown) =>
+                f && typeof f === 'object' && 'path' in f
+                  ? String((f as { path: unknown }).path)
+                  : String(f),
+              )
+              .join(', ');
             turn.observation = `Successfully wrote ${files.length} file(s): ${list}`;
           } else if (pathArg) {
-            turn.observation = `Successfully wrote file: ${pathArg}`;
+            turn.observation = `Successfully wrote file: ${String(pathArg)}`;
           } else {
             turn.observation = `Tool ${toolName} completed successfully`;
           }
         } else if (turn.action === 'list_directory') {
-          const pathArg = (matchingSpan?.attributes?.args as any)?.path ?? '.';
-          turn.observation = `Inspected workspace directory '${pathArg}'`;
+          const spanArgs = matchingSpan?.attributes?.args as Record<string, unknown> | undefined;
+          const pathArg = spanArgs?.path ?? '.';
+          turn.observation = `Inspected workspace directory '${String(pathArg)}'`;
         } else if (turn.action === 'read_file') {
-          const pathArg = (matchingSpan?.attributes?.args as any)?.path;
-          turn.observation = `Read contents of ${pathArg}`;
+          const spanArgs = matchingSpan?.attributes?.args as Record<string, unknown> | undefined;
+          const pathArg = spanArgs?.path;
+          turn.observation = `Read contents of ${String(pathArg)}`;
         } else {
           turn.observation = `Tool ${toolName} completed successfully (${matchingSpan?.attributes?.latency_ms ?? 0}ms)`;
         }
@@ -279,7 +283,9 @@ export class ExecRunnerService {
     try {
       const traceDir = path.join(targetDir, '.soa', 'traces');
       if (!fs.existsSync(traceDir)) return [];
-      const files = fs.readdirSync(traceDir).filter((f) => f.endsWith('.json') && f !== 'latest.json');
+      const files = fs
+        .readdirSync(traceDir)
+        .filter((f) => f.endsWith('.json') && f !== 'latest.json');
       const summaries: SavedTraceSummary[] = [];
 
       for (const f of files) {
@@ -292,13 +298,18 @@ export class ExecRunnerService {
             id: f.replace('.json', ''),
             filename: f,
             timestamp: stat.mtimeMs,
-            dateStr: new Date(stat.mtimeMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            dateStr: new Date(stat.mtimeMs).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
             prompt: data.prompt || '(empty prompt)',
             intent: (data.intent as TaskIntentType) || 'single_bug',
             resolved: data.resolved,
             turnCount: Array.isArray(data.turns) ? data.turns.length : 0,
           });
-        } catch {}
+        } catch {
+          // Ignore malformed trace files
+        }
       }
 
       summaries.sort((a, b) => b.timestamp - a.timestamp);
@@ -319,7 +330,7 @@ export class ExecRunnerService {
       this.state.lastCompletedPrompt = data.prompt || '';
       this.state.prompt = '';
       this.state.thinking = '';
-      this.state.taskId = data.taskId || ('task_' + Date.now());
+      this.state.taskId = data.taskId || 'task_' + Date.now();
       this.state.targetDir = targetDir;
       this.state.taskIntent = (data.intent as TaskIntentType) || 'single_bug';
       this.state.finalAnswer = data.finalAnswer;
@@ -339,9 +350,8 @@ export class ExecRunnerService {
       this.state.spans = data.spans || [];
       this.state.turns = data.turns || [];
       this.state.contractSummary = data.contractSummary;
-      this.state.stages = (data.stages && data.stages.length > 0)
-        ? data.stages
-        : createDefaultStages();
+      this.state.stages =
+        data.stages && data.stages.length > 0 ? data.stages : createDefaultStages();
       correlateTurnsWithSpans(this.state.turns, this.state.spans);
       const durStr = formatDuration(this.state.durationMs);
       this.state.statusText = `Loaded trace [${filename}] · ${this.state.turns.length} turns · ${durStr}`;
@@ -442,7 +452,10 @@ export class ExecRunnerService {
       const registry = new ProviderRegistry();
       const baseCaller = createReActLlmCaller({ registry });
 
-      const reactLlmCaller = async (messages: any[], opts?: { tier?: 'slm' | 'llm'; model?: string }) => {
+      const reactLlmCaller = async (
+        messages: ChatMessage[],
+        opts?: { tier?: 'slm' | 'llm'; model?: string },
+      ) => {
         const tier = (opts?.tier?.toUpperCase() as 'SLM' | 'LLM') ?? 'SLM';
         this.state.activeTier = tier;
         if (opts?.model) this.state.activeModel = opts.model;
@@ -466,10 +479,16 @@ export class ExecRunnerService {
           }
 
           // 2. Parse live thought, action & action input
-          const thoughtMatch = content.match(/(?:Thought|\*\*Thought\*\*):\s*([\s\S]*?)(?=(?:Action|\*\*Action\*\*|Final Answer|\*\*Final Answer\*\*|$))/i);
+          const thoughtMatch = content.match(
+            /(?:Thought|\*\*Thought\*\*):\s*([\s\S]*?)(?=(?:Action|\*\*Action\*\*|Final Answer|\*\*Final Answer\*\*|$))/i,
+          );
           const actionMatch = content.match(/(?:Action|\*\*Action\*\*):\s*([a-zA-Z0-9_-]+)/i);
-          const actionInputMatch = content.match(/(?:Action Input|\*\*Action Input\*\*):\s*([\s\S]*?)(?=(?:\n\s*(?:Observation|\*\*Observation\*\*|Thought|\*\*Thought\*\*|Action|\*\*Action\*\*|Final Answer|\*\*Final Answer\*\*)|$))/i);
-          const finalAnswerMatch = content.match(/(?:Final Answer|\*\*Final Answer\*\*):\s*([\s\S]*$)/i);
+          const actionInputMatch = content.match(
+            /(?:Action Input|\*\*Action Input\*\*):\s*([\s\S]*?)(?=(?:\n\s*(?:Observation|\*\*Observation\*\*|Thought|\*\*Thought\*\*|Action|\*\*Action\*\*|Final Answer|\*\*Final Answer\*\*)|$))/i,
+          );
+          const finalAnswerMatch = content.match(
+            /(?:Final Answer|\*\*Final Answer\*\*):\s*([\s\S]*$)/i,
+          );
 
           if (thoughtMatch?.[1]) {
             this.state.thinking = thoughtMatch[1].trim().slice(0, 300);
@@ -484,7 +503,9 @@ export class ExecRunnerService {
             if (lastTurn && !lastTurn.observation) {
               const lastMsg = messages[messages.length - 1];
               if (lastMsg?.role === 'user' && typeof lastMsg.content === 'string') {
-                const obsMatch = lastMsg.content.match(/(?:Observation|\*\*Observation\*\*):\s*([\s\S]*?)(?=(?:\n\n⚠️|\n\nNOTICE|$))/i);
+                const obsMatch = lastMsg.content.match(
+                  /(?:Observation|\*\*Observation\*\*):\s*([\s\S]*?)(?=(?:\n\n⚠️|\n\nNOTICE|$))/i,
+                );
                 if (obsMatch?.[1]) {
                   lastTurn.observation = obsMatch[1].trim();
                 } else if (lastMsg.content.startsWith('Observation')) {
@@ -519,7 +540,11 @@ export class ExecRunnerService {
 
           // Progress active stage dynamically on tool executions
           const stageIdx = this.state.activeStageIndex;
-          if (actionName.includes('test') || actionName.includes('bash') || actionName.includes('write')) {
+          if (
+            actionName.includes('test') ||
+            actionName.includes('bash') ||
+            actionName.includes('write')
+          ) {
             const nextIdx = Math.min(this.state.stages.length - 1, stageIdx + 1);
             if (this.state.stages[stageIdx]) this.state.stages[stageIdx].status = 'completed';
             if (this.state.stages[nextIdx]) this.state.stages[nextIdx].status = 'running';
@@ -528,8 +553,8 @@ export class ExecRunnerService {
 
           this.notify();
           return resp;
-        } catch (err: any) {
-          this.state.statusText = `LLM call warning: ${err.message ?? String(err)}`;
+        } catch (err: unknown) {
+          this.state.statusText = `LLM call warning: ${err instanceof Error ? err.message : String(err)}`;
           this.notify();
           throw err;
         }
@@ -560,24 +585,30 @@ export class ExecRunnerService {
       this.state.spans = result.spans ?? [];
       this.state.tokensIn = result.outcomeEvidence?.cost?.tokens_in ?? 0;
       this.state.tokensOut = result.outcomeEvidence?.cost?.tokens_out ?? 0;
-      this.state.patchHash = result.outcomeEvidence?.outcome?.patch_applied ? 'hash_' + Date.now().toString(16) : undefined;
+      this.state.patchHash = result.outcomeEvidence?.outcome?.patch_applied
+        ? 'hash_' + Date.now().toString(16)
+        : undefined;
       this.state.finalAnswer = result.finalAnswer || this.state.finalAnswer;
       this.state.resolved = result.resolved;
       correlateTurnsWithSpans(this.state.turns, this.state.spans);
 
       // Extract real stages from backend subtasks
       if (result.planState?.subtasks && result.planState.subtasks.length > 0) {
-        this.state.stages = result.planState.subtasks.map((st, idx) => {
-          const isDone = idx < result.planState.activeStepIndex || Boolean(result.resolved);
-          const isCurrent = idx === result.planState.activeStepIndex && !result.resolved;
-          const rawName = st.id.replace(new RegExp(`^${taskId}_(step_\\d+_)?`), '').replace(/_/g, ' ');
-          return {
-            id: st.id,
-            name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
-            status: isDone ? 'completed' : isCurrent ? 'running' : 'pending',
-            goal: st.goal,
-          };
-        });
+        this.state.stages = result.planState.subtasks.map(
+          (st: { id: string; status: string; goal?: string }, idx: number) => {
+            const isDone = idx < result.planState.activeStepIndex || Boolean(result.resolved);
+            const isCurrent = idx === result.planState.activeStepIndex && !result.resolved;
+            const rawName = st.id
+              .replace(new RegExp(`^${taskId}_(step_\\d+_)?`), '')
+              .replace(/_/g, ' ');
+            return {
+              id: st.id,
+              name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
+              status: isDone ? 'completed' : isCurrent ? 'running' : 'pending',
+              goal: st.goal,
+            };
+          },
+        );
 
         // Collect entities and targetFiles for architectural contract summary
         const allTargets: string[] = [];
@@ -589,7 +620,18 @@ export class ExecRunnerService {
           if (st.targetFiles) allTargets.push(...st.targetFiles);
         }
 
-        const standardEntities = ['User', 'Todo', 'Project', 'Task', 'Comment', 'Post', 'Order', 'Product', 'Auth', 'Item'];
+        const standardEntities = [
+          'User',
+          'Todo',
+          'Project',
+          'Task',
+          'Comment',
+          'Post',
+          'Order',
+          'Product',
+          'Auth',
+          'Item',
+        ];
         const foundEntities = standardEntities.filter((e) =>
           new RegExp(`\\b${e}\\b`, 'i').test(prompt + ' ' + (contractText ?? '')),
         );
@@ -601,13 +643,15 @@ export class ExecRunnerService {
         };
       }
 
-      this.state.statusText = result.resolved ? 'Resolved successfully · All checks passed' : 'Execution completed';
+      this.state.statusText = result.resolved
+        ? 'Resolved successfully · All checks passed'
+        : 'Execution completed';
       if (this.state.finalAnswer) {
         exportReportToFile(this.state.finalAnswer, targetDir);
       }
       flushTrace(result.resolved, this.state.statusText);
-    } catch (err: any) {
-      this.state.statusText = `Execution error: ${err.message ?? String(err)}`;
+    } catch (err: unknown) {
+      this.state.statusText = `Execution error: ${err instanceof Error ? err.message : String(err)}`;
       flushTrace(false, this.state.statusText);
     } finally {
       process.removeListener('SIGINT', sigintHandler);
@@ -626,7 +670,11 @@ export class ExecRunnerService {
   }
 
   /** Saves trace into <targetDir>/.soa/traces/ */
-  private saveLocalTrace(targetDir: string, data: Record<string, unknown>, writeArchive: boolean = true): void {
+  private saveLocalTrace(
+    targetDir: string,
+    data: Record<string, unknown>,
+    writeArchive: boolean = true,
+  ): void {
     try {
       const traceDir = path.join(targetDir, '.soa', 'traces');
       if (!fs.existsSync(traceDir)) {

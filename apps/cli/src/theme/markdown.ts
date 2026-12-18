@@ -1,5 +1,5 @@
 import { ANSI, type ThemeColors } from './theme.js';
-import { visibleLength, sliceAnsi, stripAnsi } from './text.js';
+import { visibleLength } from './text.js';
 
 /**
  * Wraps text into lines that do not exceed maxWidth visible columns,
@@ -85,7 +85,8 @@ export function renderTerminalMarkdown(
       // Indent and frame code line with gutter
       const codeGutter = `   ${theme.border}│${ANSI.reset} `;
       const availWidth = Math.max(10, safeWidth - 8);
-      const codeText = rawLine.length > availWidth ? rawLine.slice(0, availWidth - 1) + '…' : rawLine;
+      const codeText =
+        rawLine.length > availWidth ? rawLine.slice(0, availWidth - 1) + '…' : rawLine;
       result.push(`${codeGutter}${theme.fgDim}${codeText}${ANSI.reset}`);
       continue;
     }
@@ -125,7 +126,9 @@ export function renderTerminalMarkdown(
       const num = numberedMatch[1];
       const rest = formatInlines(numberedMatch[2] ?? '', theme);
       result.push('');
-      result.push(` ${theme.accent}${ANSI.bold}${num}.${ANSI.reset} ${theme.fg}${ANSI.bold}${rest}${ANSI.reset}`);
+      result.push(
+        ` ${theme.accent}${ANSI.bold}${num}.${ANSI.reset} ${theme.fg}${ANSI.bold}${rest}${ANSI.reset}`,
+      );
       continue;
     }
 

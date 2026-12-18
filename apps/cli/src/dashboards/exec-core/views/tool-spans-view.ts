@@ -45,16 +45,14 @@ export function renderToolSpansView(
         lines.push(` ${theme.fgDim}No tool spans recorded yet.${ANSI.reset}`);
       } else {
         spans.forEach((span, idx) => {
-          const durationMs =
-            new Date(span.end_ts).getTime() - new Date(span.start_ts).getTime();
+          const durationMs = new Date(span.end_ts).getTime() - new Date(span.start_ts).getTime();
           const latencyStr = `${durationMs}ms`;
           const isError = span.status === 'error';
           const statusBadge = isError
             ? renderBadge('ERROR', 'error', theme)
             : renderBadge('OK', 'built', theme);
 
-          const toolName =
-            (span.attributes as { tool_name?: string })?.tool_name ?? span.name;
+          const toolName = (span.attributes as { tool_name?: string })?.tool_name ?? span.name;
           const rowText = ` ${fitWidth(span.span_id.slice(0, colId - 2), colId)}${fitWidth(toolName, colTool)}${fitWidth(latencyStr, colLatency)}${statusBadge}`;
 
           if (idx === selectedIndex) {
@@ -80,14 +78,24 @@ export function renderToolSpansView(
       }
 
       lines.push(` ${sectionLabel('SPAN IDENTIFIERS', theme)}`);
-      lines.push(`  ${theme.fgDim}Span ID:   ${ANSI.reset}${theme.fg}${selectedSpan.span_id}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Trace ID:  ${ANSI.reset}${theme.fgDim}${selectedSpan.trace_id}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Name:      ${ANSI.reset}${theme.accent}${selectedSpan.name}${ANSI.reset}`);
+      lines.push(
+        `  ${theme.fgDim}Span ID:   ${ANSI.reset}${theme.fg}${selectedSpan.span_id}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Trace ID:  ${ANSI.reset}${theme.fgDim}${selectedSpan.trace_id}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Name:      ${ANSI.reset}${theme.accent}${selectedSpan.name}${ANSI.reset}`,
+      );
       lines.push('');
 
       lines.push(` ${sectionLabel('EXECUTION TIMING', theme)}`);
-      lines.push(`  ${theme.fgDim}Start:     ${ANSI.reset}${theme.fgMuted}${selectedSpan.start_ts.slice(11, 23)}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}End:       ${ANSI.reset}${theme.fgMuted}${selectedSpan.end_ts.slice(11, 23)}${ANSI.reset}`);
+      lines.push(
+        `  ${theme.fgDim}Start:     ${ANSI.reset}${theme.fgMuted}${selectedSpan.start_ts.slice(11, 23)}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}End:       ${ANSI.reset}${theme.fgMuted}${selectedSpan.end_ts.slice(11, 23)}${ANSI.reset}`,
+      );
       lines.push('');
 
       const attrs = (selectedSpan.attributes ?? {}) as Record<string, unknown>;
@@ -103,14 +111,17 @@ export function renderToolSpansView(
 
       if (outputObj !== undefined) {
         lines.push(` ${sectionLabel('TOOL OUTPUT / RESULT', theme)}`);
-        const outputStr = typeof outputObj === 'string' ? outputObj : JSON.stringify(outputObj, null, 2);
+        const outputStr =
+          typeof outputObj === 'string' ? outputObj : JSON.stringify(outputObj, null, 2);
         for (const line of outputStr.split('\n').slice(0, 8)) {
           lines.push(`   ${theme.fg}${truncate(line, innerWidth - 6)}${ANSI.reset}`);
         }
         lines.push('');
       }
 
-      lines.push(` ${renderBadge('SOA-CONTRACT: VALID', 'built', theme)}  ${theme.fgDim}Saved to local .soa/traces/${ANSI.reset}`);
+      lines.push(
+        ` ${renderBadge('SOA-CONTRACT: VALID', 'built', theme)}  ${theme.fgDim}Saved to local .soa/traces/${ANSI.reset}`,
+      );
       return lines;
     },
   };

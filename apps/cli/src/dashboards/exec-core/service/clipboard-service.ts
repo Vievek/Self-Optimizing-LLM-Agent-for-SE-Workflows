@@ -49,16 +49,24 @@ export function copyToClipboard(text: string): CopyResult {
       emitOsc52(text);
       return { success: true, method: 'Wayland (wl-copy)', charCount };
     }
-  } catch {}
+  } catch {
+    // Ignore missing wl-copy
+  }
 
   // 3. Native X11: xclip
   try {
-    const res = spawnSync('xclip', ['-selection', 'clipboard'], { input: text, encoding: 'utf8', timeout: 2000 });
+    const res = spawnSync('xclip', ['-selection', 'clipboard'], {
+      input: text,
+      encoding: 'utf8',
+      timeout: 2000,
+    });
     if (!res.error && res.status === 0) {
       emitOsc52(text);
       return { success: true, method: 'X11 (xclip)', charCount };
     }
-  } catch {}
+  } catch {
+    // Ignore missing xclip
+  }
 
   // 4. macOS: pbcopy
   try {
@@ -67,14 +75,21 @@ export function copyToClipboard(text: string): CopyResult {
       emitOsc52(text);
       return { success: true, method: 'macOS (pbcopy)', charCount };
     }
-  } catch {}
+  } catch {
+    // Ignore missing pbcopy
+  }
 
   // 5. Universal ANSI OSC 52 escape code (supported by Windows Terminal, VS Code, iTerm, Kitty, Alacritty)
   try {
     emitOsc52(text);
     return { success: true, method: 'Terminal (OSC 52)', charCount };
-  } catch (err: any) {
-    return { success: false, method: 'none', charCount: 0, error: err.message };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      method: 'none',
+      charCount: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
@@ -93,7 +108,10 @@ function emitOsc52(text: string): void {
 /**
  * Exports the full markdown report to REPORT.md in the target workspace.
  */
-export function exportReportToFile(text: string, workspaceDir: string = process.cwd()): ExportResult {
+export function exportReportToFile(
+  text: string,
+  workspaceDir: string = process.cwd(),
+): ExportResult {
   try {
     const targetPath = path.join(workspaceDir, 'REPORT.md');
     fs.writeFileSync(targetPath, text, 'utf8');
@@ -107,7 +125,12 @@ export function exportReportToFile(text: string, workspaceDir: string = process.
     fs.writeFileSync(archivePath, text, 'utf8');
 
     return { success: true, filePath: targetPath, charCount: text.length };
-  } catch (err: any) {
-    return { success: false, filePath: '', charCount: 0, error: err.message ?? String(err) };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      filePath: '',
+      charCount: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }

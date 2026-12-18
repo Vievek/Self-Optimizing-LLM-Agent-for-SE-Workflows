@@ -1,16 +1,17 @@
 import {
   ANSI,
-  fitWidth,
   padText,
-  renderBadge,
   renderBox,
   toLines,
   truncate,
-  visibleLength,
   renderTerminalMarkdown,
   type ThemeColors,
 } from '../../../theme/index.js';
-import { ExecRunnerService, formatDuration, type ExecLiveState } from '../service/exec-runner-service.js';
+import {
+  ExecRunnerService,
+  formatDuration,
+  type ExecLiveState,
+} from '../service/exec-runner-service.js';
 
 export function renderAgentConsoleView(
   state: ExecLiveState,
@@ -22,7 +23,11 @@ export function renderAgentConsoleView(
 ): string[] {
   const isInsert = insertMode ?? Boolean(state.isInsertMode);
   const innerW = Math.max(0, width - 4);
-  const isIdle = state.turns.length === 0 && !state.isExecuting && !state.finalAnswer && !state.lastCompletedPrompt;
+  const isIdle =
+    state.turns.length === 0 &&
+    !state.isExecuting &&
+    !state.finalAnswer &&
+    !state.lastCompletedPrompt;
 
   // =========================================================================
   // CASE 1: IDLE / INITIAL STATE (Claude Code / OpenCode Centered Hero Layout)
@@ -32,7 +37,7 @@ export function renderAgentConsoleView(
     const modeBadge = isInsert ? ' [INSERT MODE]' : ' [NORMAL MODE]';
 
     // Build the hero input box content
-    let inputPromptText = state.prompt || '';
+    const inputPromptText = state.prompt || '';
     let inputContent: string;
     let hintContent: string;
 
@@ -49,11 +54,7 @@ export function renderAgentConsoleView(
       hintContent = `  ${theme.fgDim}[i / Enter] Insert  ·  [Enter] Run${historyHint}  ·  [Tab] Switch Views  ·  [m] Menu${ANSI.reset}`;
     }
 
-    const boxLines = [
-      inputContent,
-      '',
-      hintContent,
-    ];
+    const boxLines = [inputContent, '', hintContent];
 
     const heroBox = renderBox(boxLines, {
       width: Math.min(width, Math.max(50, width - 8)),
@@ -129,7 +130,8 @@ export function renderAgentConsoleView(
   const lines: string[] = [];
 
   // 1. User Prompt Goal Card (Pinned at the Top)
-  const promptText = state.lastCompletedPrompt || state.prompt || '(No prompt set. Press [i] to enter instructions)';
+  const promptText =
+    state.lastCompletedPrompt || state.prompt || '(No prompt set. Press [i] to enter instructions)';
   const durationStr = formatDuration(state.durationMs);
   const promptLines = [
     ` ${theme.accent}${ANSI.bold}❯ Issue / Request:${ANSI.reset} ${theme.fg}${promptText}${ANSI.reset}`,
@@ -141,7 +143,7 @@ export function renderAgentConsoleView(
   // 2. Claude Code / OpenCode Live "Thinking..." Card (Only shown during active execution)
   if (state.isExecuting || (!state.finalAnswer && state.thinking)) {
     const thinkingPreview = state.isExecuting
-      ? (state.thinking || 'Reasoning over codebase graph and planning subtasks...')
+      ? state.thinking || 'Reasoning over codebase graph and planning subtasks...'
       : state.thinking;
     const thinkingLines = [
       ` ${theme.fgMuted}${ANSI.bold}● Thinking...${ANSI.reset} ${theme.fgDim}[${state.activeTier} Tier · ${state.activeModel}]${ANSI.reset}`,
@@ -176,15 +178,17 @@ export function renderAgentConsoleView(
       lines.push(`   ${theme.fgDim}● Initializing execution pipeline...${ANSI.reset}`);
     } else {
       for (const turn of state.turns.slice(-6)) {
-        const check = turn.status === 'ok'
-          ? `${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ ${ANSI.reset}`
-          : `${theme.badgeWarnBg}${theme.badgeWarnFg} ● ${ANSI.reset}`;
+        const check =
+          turn.status === 'ok'
+            ? `${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ ${ANSI.reset}`
+            : `${theme.badgeWarnBg}${theme.badgeWarnFg} ● ${ANSI.reset}`;
         const actionName = turn.action ?? 'reasoning';
-        const detail = typeof turn.actionInput === 'object' && turn.actionInput && 'path' in turn.actionInput
-          ? String(turn.actionInput.path)
-          : turn.observation
-            ? truncate(turn.observation, 50)
-            : 'Processing...';
+        const detail =
+          typeof turn.actionInput === 'object' && turn.actionInput && 'path' in turn.actionInput
+            ? String(turn.actionInput.path)
+            : turn.observation
+              ? truncate(turn.observation, 50)
+              : 'Processing...';
 
         lines.push(
           `   ${check} ${theme.fg}${ANSI.bold}Turn ${turn.turnIndex}:${ANSI.reset} ${theme.accent}${actionName}${ANSI.reset} ${theme.fgMuted}(${detail})${ANSI.reset}`,

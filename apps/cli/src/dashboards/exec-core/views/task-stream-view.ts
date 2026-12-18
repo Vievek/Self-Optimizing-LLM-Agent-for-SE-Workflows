@@ -57,9 +57,15 @@ export function renderTaskStreamView(
   const formatActionInputPreview = (input?: Record<string, unknown> | string): string => {
     if (!input) return '';
     if (typeof input === 'object') {
-      const obj = input as Record<string, any>;
+      const obj = input as Record<string, unknown>;
       if (Array.isArray(obj.files)) {
-        const names = obj.files.map((f: any) => f.path || f).filter(Boolean);
+        const names = obj.files
+          .map((f: unknown) =>
+            f && typeof f === 'object' && 'path' in f
+              ? String((f as { path: unknown }).path)
+              : String(f),
+          )
+          .filter(Boolean);
         return `Files (${names.length}): ${names.slice(0, 3).join(', ')}${names.length > 3 ? '...' : ''}`;
       }
       if (obj.path) {
@@ -74,15 +80,16 @@ export function renderTaskStreamView(
 
   // 1. Calculate pipeline stage lines for accurate left panel scrolling
   const leftInnerWidth = Math.max(30, Math.floor(width * 0.58) - 4);
-  const stages = (state.stages && state.stages.length > 0)
-    ? state.stages
-    : [
-        { id: 'explore', name: 'Explore', status: 'pending' as const },
-        { id: 'localize', name: 'Localize', status: 'pending' as const },
-        { id: 'edit', name: 'Edit Patch', status: 'pending' as const },
-        { id: 'test', name: 'Test Sandbox', status: 'pending' as const },
-        { id: 'verify', name: 'Verify Patch', status: 'pending' as const },
-      ];
+  const stages =
+    state.stages && state.stages.length > 0
+      ? state.stages
+      : [
+          { id: 'explore', name: 'Explore', status: 'pending' as const },
+          { id: 'localize', name: 'Localize', status: 'pending' as const },
+          { id: 'edit', name: 'Edit Patch', status: 'pending' as const },
+          { id: 'test', name: 'Test Sandbox', status: 'pending' as const },
+          { id: 'verify', name: 'Verify Patch', status: 'pending' as const },
+        ];
 
   let estimatedStageLines = 1;
   let curLen = 2;
@@ -121,7 +128,9 @@ export function renderTaskStreamView(
       const lines: string[] = [];
       const intentLabel = state.taskIntent ? `[${state.taskIntent.toUpperCase()}]` : '[AGENT]';
 
-      lines.push(` ${theme.fgDim}${intentLabel}${ANSI.reset} ${theme.accent}${ANSI.bold}EXECUTION PIPELINE${ANSI.reset}`);
+      lines.push(
+        ` ${theme.fgDim}${intentLabel}${ANSI.reset} ${theme.accent}${ANSI.bold}EXECUTION PIPELINE${ANSI.reset}`,
+      );
 
       let currentStageLine = '  ';
       let currentLen = 2;
@@ -158,7 +167,9 @@ export function renderTaskStreamView(
       // 2. Turns Stream (selected turn highlighted)
       if (state.turns.length === 0) {
         lines.push(` ${theme.fgDim}No active turns recorded yet.${ANSI.reset}`);
-        lines.push(` ${theme.fgMuted}Type a prompt on [Agent Console] and press [Enter] to run.${ANSI.reset}`);
+        lines.push(
+          ` ${theme.fgMuted}Type a prompt on [Agent Console] and press [Enter] to run.${ANSI.reset}`,
+        );
       } else {
         state.turns.forEach((turn, idx) => {
           const turnTitle = ` ${check} ${theme.fg}${ANSI.bold}Turn ${turn.turnIndex}: ${turn.action ?? 'Reasoning'}${ANSI.reset}  ${renderBadge(turn.status.toUpperCase(), 'built', theme)}`;
@@ -188,10 +199,13 @@ export function renderTaskStreamView(
   };
 
   // Right Panel: Turn Inspector + Architectural Contract & Plan Queue
-  const selectedTurn = state.turns.length > 0 ? (state.turns[selectedIndex] ?? state.turns[0]) : undefined;
+  const selectedTurn =
+    state.turns.length > 0 ? (state.turns[selectedIndex] ?? state.turns[0]) : undefined;
 
   const rightSpec = {
-    title: selectedTurn ? `Turn ${selectedTurn.turnIndex} Inspector · Dynamic Model Tier Routing` : 'Dynamic Model Tier Routing & Plan Queue',
+    title: selectedTurn
+      ? `Turn ${selectedTurn.turnIndex} Inspector · Dynamic Model Tier Routing`
+      : 'Dynamic Model Tier Routing & Plan Queue',
     build: (innerWidth: number) => {
       const lines: string[] = [];
       const totalTokens = (state.tokensIn + state.tokensOut).toLocaleString();
@@ -207,14 +221,22 @@ export function renderTaskStreamView(
         if (selectedTurn.actionInput) {
           lines.push(` ${sectionLabel('ACTION INPUT', theme)}`);
           if (typeof selectedTurn.actionInput === 'object') {
-            const obj = selectedTurn.actionInput as Record<string, any>;
+            const obj = selectedTurn.actionInput as Record<string, unknown>;
             if (Array.isArray(obj.files)) {
-              lines.push(`  ${theme.accent}${ANSI.bold}Target Files (${obj.files.length}):${ANSI.reset}`);
+              lines.push(
+                `  ${theme.accent}${ANSI.bold}Target Files (${obj.files.length}):${ANSI.reset}`,
+              );
               for (const f of obj.files.slice(0, 6)) {
-                lines.push(`  ${theme.fgDim}• ${theme.fg}${f.path || f}${ANSI.reset}`);
+                const label =
+                  f && typeof f === 'object' && 'path' in f
+                    ? String((f as { path: unknown }).path)
+                    : String(f);
+                lines.push(`  ${theme.fgDim}• ${theme.fg}${label}${ANSI.reset}`);
               }
               if (obj.files.length > 6) {
-                lines.push(`  ${theme.fgDim}  ...and ${obj.files.length - 6} more file(s)${ANSI.reset}`);
+                lines.push(
+                  `  ${theme.fgDim}  ...and ${obj.files.length - 6} more file(s)${ANSI.reset}`,
+                );
               }
             } else {
               const raw = JSON.stringify(selectedTurn.actionInput, null, 2);
@@ -223,7 +245,10 @@ export function renderTaskStreamView(
               }
             }
           } else {
-            for (const line of wrapText(String(selectedTurn.actionInput), Math.max(20, innerWidth - 4)).slice(0, 6)) {
+            for (const line of wrapText(
+              String(selectedTurn.actionInput),
+              Math.max(20, innerWidth - 4),
+            ).slice(0, 6)) {
               lines.push(`  ${theme.fgDim}${line}${ANSI.reset}`);
             }
           }
@@ -232,7 +257,10 @@ export function renderTaskStreamView(
 
         if (selectedTurn.observation) {
           lines.push(` ${sectionLabel('OBSERVATION / RESULT', theme)}`);
-          for (const line of wrapText(selectedTurn.observation, Math.max(20, innerWidth - 4)).slice(0, 8)) {
+          for (const line of wrapText(selectedTurn.observation, Math.max(20, innerWidth - 4)).slice(
+            0,
+            8,
+          )) {
             lines.push(`  ${theme.fg}${line}${ANSI.reset}`);
           }
           lines.push('');
@@ -245,7 +273,9 @@ export function renderTaskStreamView(
             lines.push(`  ${theme.fgMuted}${line}${ANSI.reset}`);
           }
           if (wrappedThought.length > 8) {
-            lines.push(`  ${theme.fgDim}... (${wrappedThought.length - 8} more lines)${ANSI.reset}`);
+            lines.push(
+              `  ${theme.fgDim}... (${wrappedThought.length - 8} more lines)${ANSI.reset}`,
+            );
           }
           lines.push('');
         }
@@ -255,16 +285,26 @@ export function renderTaskStreamView(
       if (state.contractSummary) {
         lines.push(` ${sectionLabel('ARCHITECTURAL CONTRACT & SCOPE', theme)}`);
         if (state.contractSummary.entities && state.contractSummary.entities.length > 0) {
-          lines.push(`  ${theme.fgDim}Entities:     ${ANSI.reset}${theme.accent}${ANSI.bold}${state.contractSummary.entities.join(', ')}${ANSI.reset}`);
+          lines.push(
+            `  ${theme.fgDim}Entities:     ${ANSI.reset}${theme.accent}${ANSI.bold}${state.contractSummary.entities.join(', ')}${ANSI.reset}`,
+          );
         }
         if (state.contractSummary.targetFiles && state.contractSummary.targetFiles.length > 0) {
           const filesPreview = state.contractSummary.targetFiles.slice(0, 4).join(', ');
-          const more = state.contractSummary.targetFiles.length > 4 ? ` (+${state.contractSummary.targetFiles.length - 4} more)` : '';
-          lines.push(`  ${theme.fgDim}Target Files: ${ANSI.reset}${theme.fgMuted}${filesPreview}${more}${ANSI.reset}`);
+          const more =
+            state.contractSummary.targetFiles.length > 4
+              ? ` (+${state.contractSummary.targetFiles.length - 4} more)`
+              : '';
+          lines.push(
+            `  ${theme.fgDim}Target Files: ${ANSI.reset}${theme.fgMuted}${filesPreview}${more}${ANSI.reset}`,
+          );
         }
         if (state.contractSummary.contractText) {
           lines.push(`  ${theme.fgDim}Scope:${ANSI.reset}`);
-          for (const line of wrapText(state.contractSummary.contractText, Math.max(20, innerWidth - 4)).slice(0, 4)) {
+          for (const line of wrapText(
+            state.contractSummary.contractText,
+            Math.max(20, innerWidth - 4),
+          ).slice(0, 4)) {
             lines.push(`   ${theme.fgDim}${line}${ANSI.reset}`);
           }
         }
@@ -272,41 +312,59 @@ export function renderTaskStreamView(
       }
 
       // 3. Planned Intent & Queued Pipeline Phases
-      const curStages = (state.stages && state.stages.length > 0) ? state.stages : [];
+      const curStages = state.stages && state.stages.length > 0 ? state.stages : [];
       if (curStages.length > 0) {
         lines.push(` ${sectionLabel('PLANNED INTENT & QUEUED PHASES', theme)}`);
         const completedCount = curStages.filter((s) => s.status === 'completed').length;
-        lines.push(`  ${theme.fgDim}Intent:  ${ANSI.reset}${renderBadge(state.taskIntent ? state.taskIntent.toUpperCase() : 'GENERAL', 'built', theme)}  ${theme.fgDim}Progress: ${theme.fg}${completedCount}/${curStages.length} phases${ANSI.reset}`);
+        lines.push(
+          `  ${theme.fgDim}Intent:  ${ANSI.reset}${renderBadge(state.taskIntent ? state.taskIntent.toUpperCase() : 'GENERAL', 'built', theme)}  ${theme.fgDim}Progress: ${theme.fg}${completedCount}/${curStages.length} phases${ANSI.reset}`,
+        );
         for (const st of curStages.slice(0, 8)) {
-          const icon = st.status === 'completed'
-            ? `${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ ${ANSI.reset}`
-            : st.status === 'running'
-              ? `${theme.badgeWarnBg}${theme.badgeWarnFg} ● ${ANSI.reset}`
-              : `${theme.fgDim}○ ${ANSI.reset}`;
+          const icon =
+            st.status === 'completed'
+              ? `${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ ${ANSI.reset}`
+              : st.status === 'running'
+                ? `${theme.badgeWarnBg}${theme.badgeWarnFg} ● ${ANSI.reset}`
+                : `${theme.fgDim}○ ${ANSI.reset}`;
           const desc = st.goal ? ` · ${truncate(st.goal, innerWidth - st.name.length - 12)}` : '';
           lines.push(`  ${icon} ${theme.fg}${st.name}${theme.fgDim}${desc}${ANSI.reset}`);
         }
         if (curStages.length > 8) {
-          lines.push(`  ${theme.fgDim}   ...and ${curStages.length - 8} more phases in queue${ANSI.reset}`);
+          lines.push(
+            `  ${theme.fgDim}   ...and ${curStages.length - 8} more phases in queue${ANSI.reset}`,
+          );
         }
         lines.push('');
       }
 
       // 4. Execution Metrics & Status Summary
       const durationStr = formatDuration(state.durationMs);
-      const resolvedBadge = state.resolved === true
-        ? renderBadge('RESOLVED', 'built', theme)
-        : state.resolved === false
-          ? renderBadge('FAILED', 'warn', theme)
-          : renderBadge('COMPLETED', 'built', theme);
+      const resolvedBadge =
+        state.resolved === true
+          ? renderBadge('RESOLVED', 'built', theme)
+          : state.resolved === false
+            ? renderBadge('FAILED', 'warn', theme)
+            : renderBadge('COMPLETED', 'built', theme);
 
       lines.push(` ${sectionLabel('TOTAL EXECUTION SUMMARY & METRICS', theme)}`);
-      lines.push(`  ${theme.fgDim}Time Taken:   ${ANSI.reset}${theme.accent}${ANSI.bold}${durationStr}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Tokens In:    ${ANSI.reset}${theme.fg}${state.tokensIn.toLocaleString()}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Tokens Out:   ${ANSI.reset}${theme.fg}${state.tokensOut.toLocaleString()}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Total Tokens: ${ANSI.reset}${theme.accent}${ANSI.bold}${totalTokens}${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Total Turns:  ${ANSI.reset}${theme.fg}${state.turns.length} turns recorded${ANSI.reset}`);
-      lines.push(`  ${theme.fgDim}Status:       ${ANSI.reset}${resolvedBadge} ${theme.fgMuted}${truncate(state.statusText, innerWidth - 22)}${ANSI.reset}`);
+      lines.push(
+        `  ${theme.fgDim}Time Taken:   ${ANSI.reset}${theme.accent}${ANSI.bold}${durationStr}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Tokens In:    ${ANSI.reset}${theme.fg}${state.tokensIn.toLocaleString()}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Tokens Out:   ${ANSI.reset}${theme.fg}${state.tokensOut.toLocaleString()}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Total Tokens: ${ANSI.reset}${theme.accent}${ANSI.bold}${totalTokens}${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Total Turns:  ${ANSI.reset}${theme.fg}${state.turns.length} turns recorded${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.fgDim}Status:       ${ANSI.reset}${resolvedBadge} ${theme.fgMuted}${truncate(state.statusText, innerWidth - 22)}${ANSI.reset}`,
+      );
 
       return lines;
     },

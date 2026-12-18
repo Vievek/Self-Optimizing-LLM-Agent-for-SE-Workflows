@@ -1,4 +1,5 @@
 import type { DashboardView, TuiState, ViewAction } from '../types.js';
+import type { ExecLiveState } from './service/exec-runner-service.js';
 import {
   ANSI,
   getTheme,
@@ -38,7 +39,9 @@ export class ExecCoreDashboardView implements DashboardView {
     const runnerState = this.runnerService.getState();
     switch (tabIndex) {
       case 0: // Agent Console
-        return runnerState.finalAnswer ? Math.max(1, runnerState.finalAnswer.split('\n').length * 4) : 1;
+        return runnerState.finalAnswer
+          ? Math.max(1, runnerState.finalAnswer.split('\n').length * 4)
+          : 1;
       case 1: // Task Stream
         return Math.max(1, runnerState.turns.length);
       case 2: // Tool Spans
@@ -52,7 +55,7 @@ export class ExecCoreDashboardView implements DashboardView {
     }
   }
 
-  private copyReport(runnerState: any): boolean {
+  private copyReport(runnerState: ExecLiveState): boolean {
     const textToCopy = runnerState.finalAnswer || runnerState.lastCompletedPrompt;
     if (!textToCopy) return false;
 
@@ -126,7 +129,10 @@ export class ExecCoreDashboardView implements DashboardView {
       }
       if (key === 'return' || key === 'enter') {
         if (traces.length > 0 && traces[this.historyIndex]) {
-          this.runnerService.loadTraceFile(traces[this.historyIndex]!.filename, runnerState.targetDir);
+          this.runnerService.loadTraceFile(
+            traces[this.historyIndex]!.filename,
+            runnerState.targetDir,
+          );
         }
         this.isHistoryOpen = false;
         return true;
@@ -141,7 +147,15 @@ export class ExecCoreDashboardView implements DashboardView {
     }
 
     // Copy Entire Report: Press F2, y, Y, c, C, p, or P to copy full markdown to system clipboard
-    if (key === 'y' || key === 'Y' || key === 'c' || key === 'C' || key === 'p' || key === 'P' || key === 'f2') {
+    if (
+      key === 'y' ||
+      key === 'Y' ||
+      key === 'c' ||
+      key === 'C' ||
+      key === 'p' ||
+      key === 'P' ||
+      key === 'f2'
+    ) {
       return this.copyReport(runnerState);
     }
 
@@ -151,7 +165,9 @@ export class ExecCoreDashboardView implements DashboardView {
       if (textToExport) {
         const res = exportReportToFile(textToExport, runnerState.targetDir);
         this.runnerService.updateStatus(
-          res.success ? `✔ Exported full report to ${res.filePath}` : `Export error: ${res.error ?? 'Save failed'}`,
+          res.success
+            ? `✔ Exported full report to ${res.filePath}`
+            : `Export error: ${res.error ?? 'Save failed'}`,
         );
         return true;
       }
@@ -190,7 +206,7 @@ export class ExecCoreDashboardView implements DashboardView {
     return false;
   }
 
-  activate(state: TuiState): ViewAction {
+  activate(_state: TuiState): ViewAction {
     const runnerState = this.runnerService.getState();
     const prompt = runnerState.prompt.trim();
     if (prompt.length === 0) {
@@ -301,7 +317,14 @@ export class ExecCoreDashboardView implements DashboardView {
     const renderBodyContent = (bodyHeight: number): string[] => {
       switch (tabIndex) {
         case 0:
-          return renderAgentConsoleView(runnerState, width, bodyHeight, theme, this.isInsertMode, selected);
+          return renderAgentConsoleView(
+            runnerState,
+            width,
+            bodyHeight,
+            theme,
+            this.isInsertMode,
+            selected,
+          );
         case 1:
           return renderTaskStreamView(runnerState, width, bodyHeight, selected, theme);
         case 2:
@@ -311,19 +334,20 @@ export class ExecCoreDashboardView implements DashboardView {
         case 4:
           return renderSandboxView(runnerState, width, bodyHeight, theme);
         default:
-          return renderAgentConsoleView(runnerState, width, bodyHeight, theme, this.isInsertMode, selected);
+          return renderAgentConsoleView(
+            runnerState,
+            width,
+            bodyHeight,
+            theme,
+            this.isInsertMode,
+            selected,
+          );
       }
     };
 
     const gap = spacer(height);
     return vstack(
-      [
-        toLines(header),
-        gap,
-        toLines(controlRow),
-        gap,
-        { grow: 1, render: renderBodyContent },
-      ],
+      [toLines(header), gap, toLines(controlRow), gap, { grow: 1, render: renderBodyContent }],
       width,
       height,
     ).join('\n');

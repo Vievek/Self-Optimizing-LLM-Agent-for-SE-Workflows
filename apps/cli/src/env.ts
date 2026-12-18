@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 function parseAndApplyEnv(envPath: string): void {
   try {
-    if (typeof (process as any).loadEnvFile === 'function') {
-      (process as any).loadEnvFile(envPath);
+    const procWithLoadEnv = process as NodeJS.Process & {
+      loadEnvFile?: (path: string) => void;
+    };
+    if (typeof procWithLoadEnv.loadEnvFile === 'function') {
+      procWithLoadEnv.loadEnvFile(envPath);
     }
   } catch {
     // Fall back to line parser

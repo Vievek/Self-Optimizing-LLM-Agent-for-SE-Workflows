@@ -36,33 +36,54 @@ export function getWorkspaceAstNodes(targetDir: string): AstNode[] {
         const raw = fs.readFileSync(graphPath, 'utf8');
         const data = JSON.parse(raw);
         if (data.nodes) {
-          const rawNodes = Array.isArray(data.nodes)
-            ? data.nodes
-            : Object.values(data.nodes);
+          const rawNodes = (
+            Array.isArray(data.nodes) ? data.nodes : Object.values(data.nodes)
+          ) as Array<Record<string, unknown>>;
           const filtered = rawNodes
-            .map((n: any) => {
-              const rawFile = (n.filePath || n.file || 'unknown').replace(/\\/g, '/');
+            .map((n) => {
+              const rawFile = String(n.filePath || n.file || 'unknown').replace(/\\/g, '/');
               const resolved = path.resolve(targetDir, rawFile);
               const rel = path.relative(targetDir, resolved).replace(/\\/g, '/');
-              const isOutside = rel.startsWith('..') || path.isAbsolute(rawFile) && !rawFile.startsWith(targetDir);
+              const isOutside =
+                rel.startsWith('..') ||
+                (path.isAbsolute(rawFile) && !rawFile.startsWith(targetDir));
+              const startLine = typeof n.startLine === 'number' ? n.startLine : 1;
+              const endLine = typeof n.endLine === 'number' ? n.endLine : startLine;
+              const kind = typeof n.kind === 'string' ? n.kind : 'AST Node';
               return {
                 file: isOutside ? path.basename(rawFile) : rel,
-                symbol: n.name || n.symbol || 'symbol',
-                type: `${n.kind || 'AST Node'} ${n.exported ? '(exported)' : ''}`.trim(),
-                detail: n.signature || `${n.kind || 'Symbol'} at lines ${n.startLine ?? 1}-${n.endLine ?? n.startLine ?? 1}`,
-                lines: n.endLine && n.startLine ? n.endLine - n.startLine + 1 : undefined,
+                symbol: String(n.name || n.symbol || 'symbol'),
+                type: `${kind} ${n.exported ? '(exported)' : ''}`.trim(),
+                detail:
+                  typeof n.signature === 'string'
+                    ? n.signature
+                    : `${typeof n.kind === 'string' ? n.kind : 'Symbol'} at lines ${startLine}-${endLine}`,
+                lines: n.endLine && n.startLine ? endLine - startLine + 1 : undefined,
                 isOutside,
               };
             })
-            .filter((n: any) => !n.isOutside);
+            .filter((n) => !n.isOutside);
 
-          const nodes: AstNode[] = (filtered.length > 0 ? filtered : rawNodes).slice(0, 40).map((n: any) => ({
-            file: n.file,
-            symbol: n.symbol,
-            type: n.type,
-            detail: n.detail,
-            lines: n.lines,
-          }));
+          const nodes: AstNode[] = (
+            filtered.length > 0
+              ? filtered
+              : rawNodes.map((n) => ({
+                  file: String(n.filePath || n.file || 'unknown'),
+                  symbol: String(n.name || n.symbol || 'symbol'),
+                  type: String(n.kind || 'AST Node'),
+                  detail:
+                    typeof n.signature === 'string' ? n.signature : String(n.kind || 'Symbol'),
+                  lines: undefined,
+                }))
+          )
+            .slice(0, 40)
+            .map((n) => ({
+              file: n.file,
+              symbol: n.symbol,
+              type: n.type,
+              detail: n.detail,
+              lines: n.lines,
+            }));
           if (nodes.length > 0) {
             astCache.set(targetDir, { mtime: stat.mtimeMs, nodes });
             return nodes;
@@ -91,9 +112,16 @@ export function getWorkspaceAstNodes(targetDir: string): AstNode[] {
 
         if (entry.isDirectory()) {
           if (
-            ['node_modules', '.git', 'dist', '.soa', 'coverage', '.next', 'build', '.turbo'].includes(
-              entry.name,
-            )
+            [
+              'node_modules',
+              '.git',
+              'dist',
+              '.soa',
+              'coverage',
+              '.next',
+              'build',
+              '.turbo',
+            ].includes(entry.name)
           ) {
             continue;
           }
@@ -110,8 +138,12 @@ export function getWorkspaceAstNodes(targetDir: string): AstNode[] {
             const fileSizeKb = (fs.statSync(fullPath).size / 1024).toFixed(1);
 
             // Extract exported or top-level symbols
-            const fnMatches = Array.from(content.matchAll(/(?:export\s+)?(?:async\s+)?function\s+([a-zA-Z0-9_$]+)/g));
-            const classMatches = Array.from(content.matchAll(/(?:export\s+)?class\s+([a-zA-Z0-9_$]+)/g));
+            const fnMatches = Array.from(
+              content.matchAll(/(?:export\s+)?(?:async\s+)?function\s+([a-zA-Z0-9_$]+)/g),
+            );
+            const classMatches = Array.from(
+              content.matchAll(/(?:export\s+)?class\s+([a-zA-Z0-9_$]+)/g),
+            );
             const constMatches = Array.from(content.matchAll(/export\s+const\s+([a-zA-Z0-9_$]+)/g));
             const pyDefMatches = Array.from(content.matchAll(/def\s+([a-zA-Z0-9_]+)\s*\(/g));
 
@@ -201,12 +233,16 @@ export function renderAstGraphView(
     focus: [startRow, startRow + 3] as [number, number],
     build: (innerWidth: number) => {
       const lines: string[] = [];
-      lines.push(` ${theme.fgDim}AST dependency graph for ${truncate(state.targetDir, innerWidth - 28)}${ANSI.reset}`);
+      lines.push(
+        ` ${theme.fgDim}AST dependency graph for ${truncate(state.targetDir, innerWidth - 28)}${ANSI.reset}`,
+      );
       lines.push('');
 
       if (nodes.length === 0) {
         lines.push(` ${theme.fgDim}No source files indexed yet in workspace.${ANSI.reset}`);
-        lines.push(` ${theme.fgMuted}Run the agent or add source code files in ${truncate(state.targetDir, innerWidth - 36)}${ANSI.reset}`);
+        lines.push(
+          ` ${theme.fgMuted}Run the agent or add source code files in ${truncate(state.targetDir, innerWidth - 36)}${ANSI.reset}`,
+        );
       } else {
         nodes.forEach((node, idx) => {
           const prefix = idx === nodes.length - 1 ? '└──' : '├──';
@@ -241,10 +277,14 @@ export function renderAstGraphView(
       }
 
       lines.push(` ${sectionLabel('SELECTED SYMBOL', theme)}`);
-      lines.push(`  ${theme.accent}${ANSI.bold}${selectedNode.symbol}${ANSI.reset} ${theme.fgDim}(${selectedNode.type})${ANSI.reset}`);
+      lines.push(
+        `  ${theme.accent}${ANSI.bold}${selectedNode.symbol}${ANSI.reset} ${theme.fgDim}(${selectedNode.type})${ANSI.reset}`,
+      );
       lines.push(`  ${theme.fgDim}File: ${ANSI.reset}${theme.fg}${selectedNode.file}${ANSI.reset}`);
       if (selectedNode.lines) {
-        lines.push(`  ${theme.fgDim}Span: ${ANSI.reset}${theme.fgMuted}${selectedNode.lines} lines${ANSI.reset}`);
+        lines.push(
+          `  ${theme.fgDim}Span: ${ANSI.reset}${theme.fgMuted}${selectedNode.lines} lines${ANSI.reset}`,
+        );
       }
       lines.push('');
 
@@ -253,11 +293,17 @@ export function renderAstGraphView(
       lines.push('');
 
       lines.push(` ${sectionLabel('STATIC GAP & DISCREPANCY ANALYSIS', theme)}`);
-      lines.push(`  ${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ PASS ${ANSI.reset} ${theme.fg}AST symbol resolution verified${ANSI.reset}`);
-      lines.push(`  ${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ PASS ${ANSI.reset} ${theme.fg}Local graph node linked to workspace${ANSI.reset}`);
+      lines.push(
+        `  ${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ PASS ${ANSI.reset} ${theme.fg}AST symbol resolution verified${ANSI.reset}`,
+      );
+      lines.push(
+        `  ${theme.badgeBuiltBg}${theme.badgeBuiltFg} ✔ PASS ${ANSI.reset} ${theme.fg}Local graph node linked to workspace${ANSI.reset}`,
+      );
       lines.push('');
 
-      lines.push(` ${renderBadge('AST: LIVE WORKSPACE', 'info', theme)}  ${theme.fgDim}Target: ${truncate(state.targetDir, innerWidth - 28)}${ANSI.reset}`);
+      lines.push(
+        ` ${renderBadge('AST: LIVE WORKSPACE', 'info', theme)}  ${theme.fgDim}Target: ${truncate(state.targetDir, innerWidth - 28)}${ANSI.reset}`,
+      );
       return lines;
     },
   };
