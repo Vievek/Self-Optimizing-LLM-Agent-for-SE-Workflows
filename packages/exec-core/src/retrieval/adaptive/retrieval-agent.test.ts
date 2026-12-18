@@ -2,7 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { RetrievalSpanAttributesSchema } from '@soa/contracts';
+import {
+  RetrievalSpanAttributesSchema,
+  TraceSpanSchema,
+  TypedTraceSpanSchema,
+} from '@soa/contracts';
+import { FixtureSandboxService } from '@soa/sandbox';
+import { AgentRunner } from '../../agent/agent-runner.js';
+import { ReactAgent } from '../../agent/react/react-agent.js';
 import { WorkspaceGraphBuilder } from '../graph/workspace-graph-builder.js';
 import { GraphRetriever } from '../graph/graph-retriever.js';
 import { JsonVectorIndex } from '../vector/json-vector-index.js';
@@ -167,5 +174,148 @@ describe('RetrievalStrategyPolicy and RetrievalAgent (O3 / FR08-FR11)', () => {
     expect(degraded.strategy).toBe('graph');
     expect(degraded.spanAttributes.decision_features.fallback_used).toBe(true);
     expect(degraded.snippets[0]?.node.name).toBe('validateTokenClaims');
+  });
+
+  it('emits caused_by retrieval spans in ReactAgent and escalates to hybrid after empty retrieval', async () => {
+    const sandbox = new FixtureSandboxService();
+    const wsId = await sandbox.createWorkspace('adaptive_react_test', 'main');
+
+    try {
+      const retrievalAgent = new RetrievalAgent(graphRetriever, {
+        vectorRetriever,
+        config: { top_k: 5, min_score: 0.1 },
+      });
+
+      const reactAgent = new ReactAgent();
+      let turn = 0;
+
+      const res = await reactAgent.executeSubtask({
+        task: {
+          taskId: 'task_react_retrieval',
+          repo: 'local/test',
+          problemStatement: 'Inspect validateTokenClaims behavior',
+        },
+        subtask: {
+          id: 'step_1_localize',
+          stepIndex: 1,
+          type: 'localize',
+          goal: 'Retrieve context for token validation',
+          targetFiles: ['src/validator.ts'],
+          estimatedTokens: 600,
+          status: 'pending',
+          retryCount: 0,
+        },
+        context: {
+          workspaceId: wsId,
+          sandbox,
+          taskId: 'task_react_retrieval',
+          retriever: graphRetriever,
+          vectorRetriever,
+          retrievalAgent,
+        },
+        tier: 'slm',
+        maxTurns: 5,
+        llmCaller: async () => {
+          turn++;
+          if (turn === 1) {
+            return {
+              content:
+                'Thought: Query symbol first.\nAction: retrieve_context\nAction Input: {"query": "nonExistentSymbol999"}',
+              tokensIn: 50,
+              tokensOut: 20,
+            };
+          }
+          if (turn === 2) {
+            return {
+              content:
+                'Thought: Retry with target function.\nAction: retrieve_context\nAction Input: {"query": "validateTokenClaims"}',
+              tokensIn: 60,
+              tokensOut: 20,
+            };
+          }
+          return {
+            content: 'Thought: Found target.\nFinal Answer: Located validateTokenClaims.',
+            tokensIn: 70,
+            tokensOut: 20,
+          };
+        },
+      });
+
+      expect(res.success).toBe(true);
+      const retrievalSpans = res.spans.filter((s) => s.name === 'retrieval');
+      const toolSpans = res.spans.filter(
+        (s) => s.name === 'tool_call' && s.attributes['tool_name'] === 'retrieve_context',
+      );
+
+      expect(toolSpans.length).toBe(2);
+      expect(retrievalSpans.length).toBe(2);
+
+      for (let i = 0; i < retrievalSpans.length; i++) {
+        const span = retrievalSpans[i]!;
+        expect(TraceSpanSchema.safeParse(span).success).toBe(true);
+        expect(TypedTraceSpanSchema.safeParse(span).success).toBe(true);
+        expect(span.links).toEqual([{ span_id: toolSpans[i]!.span_id, rel: 'caused_by' }]);
+      }
+
+      // Second retrieval automatically escalated due to prior_failures = 1 from empty first call
+      expect(retrievalSpans[1]!.attributes['strategy']).toBe('hybrid');
+      const secondFeatures = retrievalSpans[1]!.attributes['decision_features'] as Record<
+        string,
+        unknown
+      >;
+      expect(secondFeatures['prior_retrieval_failures']).toBe(1);
+      expect(secondFeatures['rule_matched']).toBe('prior_failure_escalation');
+    } finally {
+      await sandbox.destroy(wsId);
+    }
+  });
+
+  it('wires RetrievalAgent and honors retrievalStrategyMode ablation in AgentRunner', async () => {
+    const sandbox = new FixtureSandboxService();
+    const wsId = await sandbox.createWorkspace('adaptive_runner_ablation', 'main');
+
+    try {
+      const runner = new AgentRunner();
+      const result = await runner.run(
+        {
+          taskId: 'task_ablation_vector',
+          repo: 'local/test',
+          problemStatement: 'Fix token policy in src/validator.ts',
+        },
+        {
+          workspaceId: wsId,
+          sandbox,
+          taskId: 'task_ablation_vector',
+          retriever: graphRetriever,
+          vectorRetriever,
+        },
+        {
+          retrievalStrategyMode: 'vector',
+          llmCaller: async (_p, subtask) => {
+            if (subtask.type === 'explore') {
+              return [
+                {
+                  toolName: 'retrieve_context',
+                  args: { query: 'validateTokenClaims' },
+                },
+              ];
+            }
+            return [{ toolName: 'list_directory', args: { path: '.' } }];
+          },
+        },
+      );
+
+      const retrievalSpans = result.spans.filter((s) => s.name === 'retrieval');
+      expect(retrievalSpans.length).toBeGreaterThanOrEqual(1);
+      expect(retrievalSpans[0]!.attributes['strategy']).toBe('vector');
+      const features = retrievalSpans[0]!.attributes['decision_features'] as Record<
+        string,
+        unknown
+      >;
+      expect(features['decision_path']).toBe('forced_ablation');
+      expect(TypedTraceSpanSchema.safeParse(retrievalSpans[0]).success).toBe(true);
+    } finally {
+      await sandbox.destroy(wsId);
+    }
   });
 });
