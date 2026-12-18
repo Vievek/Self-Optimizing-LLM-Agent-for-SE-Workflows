@@ -1,9 +1,54 @@
-import { ToolHandler, ToolContext, ToolResult } from '../../types.js';
+import crypto from 'node:crypto';
+import { RetrievalSpanAttributesSchema, SCHEMA_VERSION, TraceSpanSchema } from '@soa/contracts';
+import { ToolHandler, ToolContext, ToolResult, TraceSpan } from '../../types.js';
 import { FunctionNode, ClassNode } from '../../../retrieval/graph/types.js';
+import { RetrievalStrategy } from '../../../retrieval/adaptive/types.js';
+
+const VALID_STRATEGIES = new Set(['auto', 'graph', 'vector', 'hybrid']);
+
+/**
+ * Builds a schema-valid 'retrieval' TraceSpan linked via caused_by to the retrieve_context tool span
+ * whenever retrieval spanAttributes are present on ToolResult.data.
+ */
+export function buildRetrievalSpanFromToolResult(
+  resultData: unknown,
+  opts: {
+    traceId: string;
+    parentSpanId: string | null;
+    toolSpanId: string;
+    startTs: string;
+    endTs: string;
+    status: 'ok' | 'error';
+  },
+): TraceSpan | null {
+  if (!resultData || typeof resultData !== 'object' || !('spanAttributes' in resultData)) {
+    return null;
+  }
+
+  const parsedAttrs = RetrievalSpanAttributesSchema.safeParse(
+    (resultData as { spanAttributes: unknown }).spanAttributes,
+  );
+  if (!parsedAttrs.success) {
+    return null;
+  }
+
+  return TraceSpanSchema.parse({
+    schema_version: SCHEMA_VERSION,
+    span_id: crypto.randomBytes(8).toString('hex'),
+    trace_id: opts.traceId,
+    parent_span_id: opts.parentSpanId,
+    name: 'retrieval',
+    start_ts: opts.startTs,
+    end_ts: opts.endTs,
+    status: opts.status,
+    attributes: parsedAttrs.data,
+    links: [{ span_id: opts.toolSpanId, rel: 'caused_by' }],
+  });
+}
 
 export class RetrieveContextHandler implements ToolHandler {
   readonly name = 'retrieve_context';
-  readonly description = 'Retrieve AST code graph symbols, callers, callees, and definitions';
+  readonly description = 'Retrieve AST code graph symbols, relationships, definitions, and callers';
 
   async execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     const query = typeof args.query === 'string' ? args.query.trim() : '';
@@ -11,6 +56,14 @@ export class RetrieveContextHandler implements ToolHandler {
       typeof args.hops === 'number' && args.hops > 0 ? Math.min(Math.floor(args.hops), 3) : 2;
     const limit =
       typeof args.limit === 'number' && args.limit > 0 ? Math.min(Math.floor(args.limit), 50) : 25;
+    const rawStrategy = typeof args.strategy === 'string' ? args.strategy.trim().toLowerCase() : '';
+    const strategy = VALID_STRATEGIES.has(rawStrategy)
+      ? (rawStrategy as 'auto' | RetrievalStrategy)
+      : undefined;
+    const priorFailures =
+      typeof args.prior_failures === 'number' && args.prior_failures > 0
+        ? Math.floor(args.prior_failures)
+        : 0;
 
     if (!query) {
       return {
@@ -22,7 +75,7 @@ export class RetrieveContextHandler implements ToolHandler {
     }
 
     try {
-      if (!context.retriever) {
+      if (!context.retrievalAgent && !context.retriever) {
         return {
           status: 'ok',
           output: `AST Code Graph Retriever is not attached to current context. Use "grep_search" to find occurrences of "${query}".`,
@@ -32,16 +85,26 @@ export class RetrieveContextHandler implements ToolHandler {
         };
       }
 
-      const retrieval = context.retriever.retrieve({
-        query,
-        maxDepth: hops,
-        maxResults: limit,
-      });
+      const retrieval = context.retrievalAgent
+        ? await context.retrievalAgent.retrieve({
+            query,
+            maxDepth: hops,
+            maxResults: limit,
+            strategy,
+            priorFailures,
+          })
+        : context.retriever!.retrieve({
+            query,
+            maxDepth: hops,
+            maxResults: limit,
+          });
 
-      const lines: string[] = [
-        `AST Graph Retrieval for "${query}" (depth: ${retrieval.depth}):`,
-        `Matched Nodes: ${retrieval.snippets.length}`,
-      ];
+      const header =
+        'strategy' in retrieval
+          ? `Adaptive Retrieval for "${query}" [strategy: ${retrieval.strategy}, depth: ${retrieval.depth}]:`
+          : `AST Graph Retrieval for "${query}" (depth: ${retrieval.depth}):`;
+
+      const lines: string[] = [header, `Matched Nodes: ${retrieval.snippets.length}`];
 
       for (const snippet of retrieval.snippets) {
         const node = snippet.node;
