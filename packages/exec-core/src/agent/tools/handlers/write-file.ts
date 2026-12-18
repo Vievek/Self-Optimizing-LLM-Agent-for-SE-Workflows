@@ -1,5 +1,5 @@
 import { ToolHandler, ToolContext, ToolResult } from '../../types.js';
-import { WorkspaceGraphBuilder } from '../../../retrieval/graph/workspace-graph-builder.js';
+import { syncIndexesOnWrite } from '../../../retrieval/adaptive/index-sync.js';
 
 export class WriteFileHandler implements ToolHandler {
   readonly name = 'write_file';
@@ -73,16 +73,11 @@ export class WriteFileHandler implements ToolHandler {
         };
       }
 
-      if (context.graph) {
-        try {
-          const builder = new WorkspaceGraphBuilder();
-          for (const item of filesList) {
-            builder.updateFile(item.path, item.content, context.graph, context.workingDir);
-          }
-        } catch {
-          // ignore delta graph update errors
-        }
-      }
+      const writtenSet = new Set(written);
+      await syncIndexesOnWrite(
+        context,
+        filesList.filter((item) => writtenSet.has(item.path)),
+      );
 
       let outputMsg = `Successfully wrote ${written.length} files:\n${written.map((p) => ` - ${p}`).join('\n')}${errors.length > 0 ? `\nErrors:\n${errors.join('\n')}` : ''}`;
       if (args.truncated) {
@@ -159,14 +154,7 @@ export class WriteFileHandler implements ToolHandler {
       const byteCount = Buffer.byteLength(content, 'utf8');
       const lineCount = content.split('\n').length;
 
-      if (context.graph) {
-        try {
-          const builder = new WorkspaceGraphBuilder();
-          builder.updateFile(filePath, content, context.graph, context.workingDir);
-        } catch {
-          // ignore delta graph update errors
-        }
-      }
+      await syncIndexesOnWrite(context, [{ path: filePath, content }]);
 
       return {
         status: 'ok',

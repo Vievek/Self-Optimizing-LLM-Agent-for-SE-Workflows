@@ -2,7 +2,7 @@ import { DECISION_LOG, type VerificationOutcome } from '@soa/memory-agent';
 import type { MemoryNote } from '@soa/contracts';
 import { bold, colorStatus, dim, green, red } from './colors.js';
 import { knownCommits, type MemoryContext } from './context.js';
-import { findMemory } from './shared.js';
+import { findMemory, scoreLines } from './shared.js';
 
 type Mark = 'pass' | 'fail' | 'skip';
 
@@ -82,8 +82,9 @@ export async function verifyCommand(ctx: MemoryContext, args: string[]): Promise
     '',
     `Status:   ${colorStatus(outcome.status, outcome.status.toUpperCase())}`,
     `Details:  ${outcome.details}`,
+    ...scoreLines(memory.score).map((l, i) => `${i === 0 ? 'Score:    ' : '          '}${l}`),
     `Time:     ${outcome.durationMs} ms · ${tokens} model tokens`,
     ctx.runnerLine(),
-    dim(`Saved the result and logged it to ${DECISION_LOG}.`),
+    dim(`Saved the result and score, and logged them to ${DECISION_LOG}.`),
   ].join('\n');
 }

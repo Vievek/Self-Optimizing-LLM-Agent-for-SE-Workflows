@@ -94,8 +94,37 @@ export function isPytestAvailable(): boolean {
   }
 }
 
+/** Commit name that means "the current files of the live playground folder". */
+export const LIVE_COMMIT = 'live-playground';
+/** Playground folder name inside the playground root (e.g. store/playground/memtest-live). */
+export const PLAYGROUND_REPO = 'memtest-live';
+/** The fixture commit the playground starts from. */
+export const PLAYGROUND_SOURCE = 'memtest-v1';
+
+/** <root>/memtest-live: the editable copy of memtest-v1. */
+export function playgroundDir(root: string): string {
+  return path.join(root, PLAYGROUND_REPO);
+}
+
+/** Restores <root>/memtest-live from memtest-v1, discarding any edits. Returns its path. */
+export function resetPlayground(root: string): string {
+  const dir = playgroundDir(root);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(root, { recursive: true });
+  fs.cpSync(path.join(FIXTURE_REPOS, PLAYGROUND_SOURCE), dir, { recursive: true });
+  return dir;
+}
+
+/** Creates the playground from memtest-v1 the first time; leaves an existing one (and its edits) alone. */
+export function ensurePlayground(root: string): string {
+  const dir = playgroundDir(root);
+  return fs.existsSync(dir) ? dir : resetPlayground(root);
+}
+
 export interface FixtureSandbox {
   sandbox: FixtureSandboxService;
+  /** Sandbox over the playground root; set when `playgroundRoot` was given. */
+  liveSandbox?: FixtureSandboxService;
   workDirRoot: string;
   cleanup: () => void;
 }
@@ -105,18 +134,34 @@ export interface FixtureSandboxSetup {
   fakeTests?: boolean;
   /** Where workspaces are created. Defaults to a fresh temp directory. */
   workDirRoot?: string;
+  /**
+   * Folder holding the live playground (memtest-live). When set, a second sandbox reads it,
+   * copying its current files into a fresh workspace on every check.
+   */
+  playgroundRoot?: string;
 }
 
 /** A FixtureSandboxService over the memtest repos; commit "memtest-vN" maps to fixtures/repos/memtest-vN. */
 export function makeFixtureSandbox(setup: FixtureSandboxSetup = {}): FixtureSandbox {
   const workDirRoot = setup.workDirRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memtest-'));
+  const testRunner = setup.fakeTests ? fakeValidatorTestRunner : undefined;
   const sandbox = new FixtureSandboxService({
     fixturesRoot: FIXTURE_REPOS,
     workDirRoot,
-    testRunner: setup.fakeTests ? fakeValidatorTestRunner : undefined,
+    testRunner,
   });
+  let liveSandbox: FixtureSandboxService | undefined;
+  if (setup.playgroundRoot) {
+    ensurePlayground(setup.playgroundRoot);
+    liveSandbox = new FixtureSandboxService({
+      fixturesRoot: setup.playgroundRoot,
+      workDirRoot,
+      testRunner,
+    });
+  }
   return {
     sandbox,
+    ...(liveSandbox ? { liveSandbox } : {}),
     workDirRoot,
     cleanup: () => fs.rmSync(workDirRoot, { recursive: true, force: true }),
   };

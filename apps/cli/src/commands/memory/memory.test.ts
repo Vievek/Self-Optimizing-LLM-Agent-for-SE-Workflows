@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FIXTURES_ROOT } from '@soa/memory-agent';
 import { runMemoryCommand } from './index.js';
 import { stripAnsi } from './colors.js';
 
 // Every test runs against a temp store and the fixture sandbox with the fake test runner.
 const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-cli-test-'));
 const run = async (...args: string[]) =>
-  stripAnsi(await runMemoryCommand(args, { storeDir, runner: 'fake' }));
+  stripAnsi(await runMemoryCommand(args, { storeDir, runner: 'fake', liveModel: null }));
 
 const noteIds = () =>
   fs
@@ -28,7 +29,16 @@ describe('soa memory before seeding', () => {
 describe('soa memory help', () => {
   it.each([[[]], [['help']], [['--help']]])('lists the subcommands for %j', async (args) => {
     const out = await run(...args);
-    for (const sub of ['seed', 'list', 'show', 'verify', 'check', 'stale-eval', 'help']) {
+    for (const sub of [
+      'seed',
+      'list',
+      'show',
+      'verify',
+      'evidence',
+      'check',
+      'stale-eval',
+      'help',
+    ]) {
       expect(out).toContain(`  ${sub}`);
     }
     expect(out).not.toContain('Unknown');
@@ -60,8 +70,8 @@ describe('soa memory with a seeded store', () => {
     );
     expect(seedOut).toContain('scenario username-regex');
     expect(seedOut).toContain('stale-set test-now-fails-v4');
-    expect(seedOut).toContain('mock model, 0 tokens');
-    expect(seedOut).toContain('Test runner: fake runner');
+    expect(seedOut).toContain('written by canned card (offline), 0 tokens');
+    expect(seedOut).toContain('tests: simulated (pytest not installed)');
   });
 
   it('list shows the header counts and one row per memory', async () => {
@@ -90,7 +100,7 @@ describe('soa memory with a seeded store', () => {
     expect(await run('list', '--wat')).toContain('Unknown option "--wat"');
   });
 
-  it('show prints the full card, with score and action left for the next phase', async () => {
+  it('show prints the full card with the evidence-based score; action is next phase', async () => {
     const out = await run('show', firstId);
     expect(out).toContain(`Memory ${firstId}`);
     expect(out).toContain('Task:             Reject usernames with a trailing newline');
@@ -101,8 +111,15 @@ describe('soa memory with a seeded store', () => {
     );
     expect(out).toContain('Status:           verified');
     expect(out).toContain('Checked at:       memtest-v1');
-    expect(out).toContain('Score:            — next phase');
-    expect(out).toContain('Action:           — next phase');
+    // Verified at memtest-v1 with 1/1 tests passing; no query and no outcome evidence yet.
+    expect(out).toContain('Score:            0.80 total');
+    expect(out).toContain('                  relevance    ▰▰▰▰▰▱▱▱▱▱ 0.50');
+    expect(out).toContain('                  correctness  ▰▰▰▰▰▰▰▰▰▰ 1.00');
+    expect(out).toContain('                  evidence     ▰▰▰▰▰▰▰▰▰▰ 1.00');
+    expect(out).toContain('                  freshness    ▰▰▰▰▰▰▰▰▰▰ 1.00');
+    expect(out).toContain('                  contribution ▰▰▰▰▰▱▱▱▱▱ 0.50');
+    expect(out).toContain('Outcomes:         (no outcome evidence yet)');
+    expect(out).toContain('Action:           — next phase (retention)');
   });
 
   it('show accepts a unique id prefix and explains unknown ids', async () => {
@@ -121,10 +138,15 @@ describe('soa memory with a seeded store', () => {
     expect(out).toContain('– 0/1 evidence tests run');
     expect(out).toContain('Status:   STALE');
     expect(out).toContain('Details:  Fix no longer present in auth/validators.py.');
+    expect(out).toContain('Score:    0.28 total');
+    expect(out).toContain('          correctness  ▰▱▱▱▱▱▱▱▱▱ 0.10');
+    expect(out).toContain('          freshness    ▱▱▱▱▱▱▱▱▱▱ 0.00');
     expect(out).toMatch(/Time: +\d+ ms · 0 model tokens/);
-    expect(out).toContain('Test runner: fake runner');
+    expect(out).toContain('tests: simulated (pytest not installed)');
 
-    expect(await run('show', firstId)).toContain('Status:           stale');
+    const shown = await run('show', firstId);
+    expect(shown).toContain('Status:           stale');
+    expect(shown).toContain('Score:            0.28 total');
     expect(await run('list')).toContain('0 verified · 4 stale');
     const log = fs.readFileSync(path.join(storeDir, 'logs/memory-decisions.jsonl'), 'utf8');
     const last = JSON.parse(log.trim().split('\n').at(-1)!);
@@ -146,11 +168,58 @@ describe('soa memory with a seeded store', () => {
     const v1 = await run('verify', firstId, 'memtest-v1');
     expect(v1).toContain('✔ 1/1 evidence tests pass');
     expect(v1).toContain('Status:   VERIFIED');
+    expect(v1).toContain('Score:    0.80 total');
+  });
+
+  it('evidence ingest reads events/, updates outcome counts and re-scores contribution', async () => {
+    const fixtures = path.join(FIXTURES_ROOT, 'evidence');
+    const withId = (name: string) => {
+      const ev = JSON.parse(fs.readFileSync(path.join(fixtures, `${name}.json`), 'utf8'));
+      ev.memory_uses[0].memory_id = firstId;
+      return ev;
+    };
+    const events = path.join(storeDir, 'events');
+    fs.mkdirSync(events, { recursive: true });
+    fs.writeFileSync(path.join(events, 'blamed.json'), JSON.stringify(withId('blamed')));
+    fs.writeFileSync(
+      path.join(events, 'runs.jsonl'),
+      `${JSON.stringify(withId('success'))}\n{"evidence_id":"ev_broken"}\n`,
+    );
+
+    const out = await run('evidence', 'ingest');
+    expect(out).toContain('Outcome evidence from events/');
+    expect(out).toContain('Read 3 records in 2 files: 2 ingested, 0 already counted, 1 skipped.');
+    const row = out.split('\n').find((l) => l.startsWith(`| ${firstId}`))!;
+    expect(row).toMatch(/\| 1 +\| 1 +\| 2 +\| 0\.50 +\| 0\.80 +\|/);
+    expect(out).toMatch(/Skipped outcome evidence events\/runs\.jsonl:2: schema_version/);
+    expect(await run('show', firstId)).toContain('Outcomes:         helped 1 · blamed 1 · uses 2');
+
+    // Same records again: nothing is counted twice.
+    expect(await run('evidence', 'ingest', events)).toContain(
+      'Read 3 records in 2 files: 0 ingested, 2 already counted, 1 skipped.',
+    );
+    // Blame alone lowers the contribution score.
+    fs.rmSync(events, { recursive: true });
+    fs.mkdirSync(path.join(storeDir, 'events2'));
+    const more = { ...withId('blamed'), evidence_id: 'ev_01JAMEMTEST00000000BLAME2' };
+    fs.writeFileSync(path.join(storeDir, 'events2', 'more.json'), JSON.stringify(more));
+    const blamedAgain = await run('evidence', 'ingest', 'events2');
+    expect(blamedAgain).toMatch(/\| 1 +\| 2 +\| 3 +\| 0\.40 +\|/);
+  });
+
+  it('evidence explains bad input instead of throwing', async () => {
+    expect(await run('evidence')).toContain('Usage: soa memory evidence ingest [path]');
+    expect(await run('evidence', 'ingest', 'nothing-here')).toContain(
+      'No outcome evidence files (.json or .jsonl) in',
+    );
+    expect(await run('evidence', 'ingest', '../outside')).toContain(
+      'is not a folder inside the store',
+    );
   });
 
   it('verify explains bad input instead of throwing', async () => {
     expect(await run('verify', firstId, 'memtest-v9')).toBe(
-      'Unknown commit "memtest-v9". Available: memtest-v1, memtest-v2, memtest-v3, memtest-v4, memtest-v5.',
+      'Unknown commit "memtest-v9". Available: memtest-v1, memtest-v2, memtest-v3, memtest-v4, memtest-v5, live-playground.',
     );
     expect(await run('verify', 'mem_nope', 'memtest-v1')).toContain('No memory with id "mem_nope"');
     expect(await run('verify', firstId)).toContain('Usage: soa memory verify <id> <commit>');
@@ -169,14 +238,14 @@ describe('soa memory with a seeded store', () => {
     expect(out).toContain('False alarms: 0');
     expect(out).toMatch(/Accuracy: +100\.0%/);
     expect(out).toMatch(/Avg time: +[\d.]+ ms per case/);
-    expect(out).toContain('Test runner: fake runner');
+    expect(out).toContain('tests: simulated (pytest not installed)');
   });
 });
 
 describe('soa memory with a broken note file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soa-memory-cli-bad-'));
   const runBad = async (...args: string[]) =>
-    stripAnsi(await runMemoryCommand(args, { storeDir: dir, runner: 'fake' }));
+    stripAnsi(await runMemoryCommand(args, { storeDir: dir, runner: 'fake', liveModel: null }));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   beforeAll(async () => {
