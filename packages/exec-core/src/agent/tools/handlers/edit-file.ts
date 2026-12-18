@@ -1,5 +1,5 @@
 import { ToolHandler, ToolContext, ToolResult } from '../../types.js';
-import { WorkspaceGraphBuilder } from '../../../retrieval/graph/workspace-graph-builder.js';
+import { syncIndexesOnWrite } from '../../../retrieval/adaptive/index-sync.js';
 
 function applyFuzzyOrExactReplace(
   original: string,
@@ -174,14 +174,7 @@ export class EditFileHandler implements ToolHandler {
             };
           }
 
-          if (context.graph) {
-            try {
-              const builder = new WorkspaceGraphBuilder();
-              builder.updateFile(targetPath, currentContent, context.graph, context.workingDir);
-            } catch {
-              // ignore delta graph update
-            }
-          }
+          await syncIndexesOnWrite(context, [{ path: targetPath, content: currentContent }]);
           updatedFiles.push(targetPath);
         }
 
@@ -284,14 +277,7 @@ export class EditFileHandler implements ToolHandler {
         }
       }
 
-      if (context.graph) {
-        try {
-          const builder = new WorkspaceGraphBuilder();
-          builder.updateFile(filePath, updated, context.graph, context.workingDir);
-        } catch {
-          // ignore delta graph update errors
-        }
-      }
+      await syncIndexesOnWrite(context, [{ path: filePath, content: updated }]);
 
       return {
         status: 'ok',

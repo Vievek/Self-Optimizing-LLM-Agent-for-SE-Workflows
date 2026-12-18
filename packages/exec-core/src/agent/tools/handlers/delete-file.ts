@@ -1,4 +1,5 @@
 import { ToolHandler, ToolContext, ToolResult } from '../../types.js';
+import { syncIndexesOnDelete } from '../../../retrieval/adaptive/index-sync.js';
 
 export class DeleteFileHandler implements ToolHandler {
   readonly name = 'delete_file';
@@ -58,10 +59,8 @@ export class DeleteFileHandler implements ToolHandler {
 
         deleted.push(targetPath);
 
-        // Update AST CodeGraph incrementally if attached
-        if (context.graph && typeof context.graph.removeFileNodes === 'function') {
-          context.graph.removeFileNodes(targetPath);
-        }
+        // Update AST CodeGraph and VectorRetriever incrementally if attached
+        syncIndexesOnDelete(context, targetPath);
       } catch (err: unknown) {
         errors.push(`Failed to delete "${targetPath}": ${String(err)}`);
       }

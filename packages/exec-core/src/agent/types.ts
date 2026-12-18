@@ -13,6 +13,7 @@ import { SandboxService, WorkspaceId } from '@soa/sandbox';
 import { SubtaskType, SubtaskRoutingFeatures, ModelTier } from '../routing/types.js';
 import { GraphRetriever } from '../retrieval/graph/graph-retriever.js';
 import { CodeGraph } from '../retrieval/graph/code-graph.js';
+import { VectorRetriever } from '../retrieval/vector/vector-retriever.js';
 import { ReActLlmCaller } from './react/types.js';
 
 export type PlanSpanAttributes = z.infer<typeof PlanSpanAttributesSchema>;
@@ -71,6 +72,7 @@ export interface ToolContext {
   sandbox: SandboxService;
   taskId: string;
   retriever?: GraphRetriever;
+  vectorRetriever?: VectorRetriever;
   graph?: CodeGraph;
   workingDir?: string;
 }
